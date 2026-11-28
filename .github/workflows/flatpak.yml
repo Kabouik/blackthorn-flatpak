@@ -107,9 +107,11 @@ jobs:
           from pathlib import Path
 
           yml_path = Path(sys.argv[1])
-          cef = json.loads(urllib.request.urlopen(
-              "https://client.blackthorn-daoc.com/cef/linux-x64/manifest.json"
-          ).read())
+          # The CDN answers 403 to urllib's default User-Agent.
+          cef = json.loads(urllib.request.urlopen(urllib.request.Request(
+              "https://client.blackthorn-daoc.com/cef/linux-x64/manifest.json",
+              headers={"User-Agent": "blackthorn-flatpak-ci"},
+          )).read())
 
           version   = cef["version"]
           sha256    = cef["sha256"]
