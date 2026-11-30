@@ -288,7 +288,7 @@ modules:
       # embedded manifest whenever resources/cef-runtime exists, so the CDN is
       # never consulted and cannot replace the repacked runtime.
       - |
-        [ "$FLATPAK_ARCH" != aarch64 ] || python3 flatpak/aarch64/repack-cef.py build/cef-runtime /app/fex/rootfs
+        [ "$(uname -m)" != aarch64 ] || python3 flatpak/aarch64/repack-cef.py build/cef-runtime /app/fex/rootfs
 
       # The "prepare" script installs husky git hooks and assumes it's running
       # inside the full blackthorn monorepo (climbs two dirs to the repo root);
@@ -302,7 +302,7 @@ modules:
       # aarch64: let the launcher use the (FEX-run) linux-x64 CEF runtime on
       # linux/arm64, where upstream's target table would throw at start-up.
       - |
-        [ "$FLATPAK_ARCH" != aarch64 ] || sh flatpak/aarch64/patch-launcher.sh
+        [ "$(uname -m)" != aarch64 ] || sh flatpak/aarch64/patch-launcher.sh
 
       # Build TypeScript frontend (Vite), type-check the Electron host, then
       # compile and bundle the Electron main/preload processes with esbuild
@@ -313,14 +313,14 @@ modules:
       #                  entirely (avoids mandatory SHASUMS256.txt network fetch).
       #   linux.target  — restrict to "dir" only so AppImage/deb/rpm targets are
       #                   not attempted (they would need to download tools from GitHub).
-      #   The Electron arch follows the Flatpak arch: x64 on x86_64, arm64 on
+      #   The Electron arch follows the build host (node runs natively): x64 on x86_64, arm64 on
       #   aarch64 (a native launcher; koffi, its only run-time native addon,
       #   ships arm64 prebuilts).
       - |
         node -e "
         const fs = require('fs');
         const yaml = require('js-yaml');
-        const arch = process.env.FLATPAK_ARCH === 'aarch64' ? 'arm64' : 'x64';
+        const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
         const cfg = yaml.load(fs.readFileSync('electron-builder.yml', 'utf8'));
         cfg.electronDist = 'flatpak-node/cache/electron/electron-v22.3.27-linux-' + arch + '.zip';
         cfg.linux = Object.assign({}, cfg.linux, { target: [{ target: 'dir', arch: [arch] }] });
@@ -345,7 +345,7 @@ modules:
       # aarch64: the launcher must be native and koffi's arm64 build must be the
       # one electron-builder unpacked next to app.asar.
       - |
-        if [ "$FLATPAK_ARCH" = aarch64 ]; then
+        if [ "$(uname -m)" = aarch64 ]; then
           set -e
           objdump -f /app/lib/launcher/blackthorn-launcher | grep -q aarch64
           koffi=$(find /app/lib/launcher/resources/app.asar.unpacked -path '*koffi-linux-arm64*' -name '*.node' | head -n1)

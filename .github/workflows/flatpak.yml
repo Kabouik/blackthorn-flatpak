@@ -130,8 +130,12 @@ jobs:
           token: ${{ secrets.LAUNCHER_TOKEN }}
           path: upstream
 
+      # Upstream carries its own copy of this directory; replace it rather than
+      # copying into it, so the build uses this repo's manifest.
       - name: Overlay packaging files onto upstream source
-        run: cp -r flatpak upstream/apps/launcher/flatpak
+        run: |
+          rm -rf upstream/apps/launcher/flatpak
+          cp -r flatpak upstream/apps/launcher/flatpak
 
       - name: Resolve CEF runtime version from CDN and patch manifest
         run: |
