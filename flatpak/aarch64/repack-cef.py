@@ -51,7 +51,14 @@ real="$here/@NAME@.x86_64"
 [ -x "$real" ] || chmod 0755 "$real"
 export FEX_ROOTFS="${FEX_ROOTFS:-/app/fex/rootfs}"
 export PATH="/app/fex/bin:$PATH"
-@EXTRA@exec /app/fex/bin/FEX "$real" "$@"
+@EXTRA@# On a big.LITTLE device the in-game UI host runs on the slower cores, leaving
+# the fastest ones to the game (/app/wine/bin/wine).  BLACKTHORN_UI_CPUS
+# overrides it: a taskset list, or "all".
+cpus=${BLACKTHORN_UI_CPUS-$(/app/bin/blackthorn-cpus slow 2>/dev/null)}
+if [ -n "$cpus" ] && [ "$cpus" != all ] && command -v taskset >/dev/null; then
+  exec taskset -c "$cpus" /app/fex/bin/FEX "$real" "$@"
+fi
+exec /app/fex/bin/FEX "$real" "$@"
 """
 
 # Browser process only (children carry --type=): a hook for trying Chromium

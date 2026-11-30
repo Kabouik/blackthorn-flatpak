@@ -172,7 +172,15 @@ modules:
       - test -f /app/wine/lib/wine/aarch64-windows/wowbox64.dll
       - test -f /app/wine/lib/wine/aarch64-windows/libwow64fex.dll
       - test -f /app/wine/lib/wine/aarch64-windows/libarm64ecfex.dll
+      # The game on the fastest cores of a big.LITTLE device (aarch64/wine.sh).
+      - mv /app/wine/bin/wine /app/wine/bin/wine.hangover
+      - install -Dm755 wine.sh /app/wine/bin/wine
+      - install -Dm755 blackthorn-cpus /app/bin/blackthorn-cpus
     sources:
+      - type: file
+        path: aarch64/wine.sh
+      - type: file
+        path: aarch64/blackthorn-cpus
       - type: file
         url: https://github.com/AndreRH/hangover/releases/download/hangover-11.16/hangover_11.16_debian13_trixie_arm64.tar
         sha256: b5493f5903ab3c05f78bf4c03b06ac0005eb26f732437748c1592fefa45e861a

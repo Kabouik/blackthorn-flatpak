@@ -1,0 +1,25 @@
+#!/bin/sh
+# blackthorn-cpus fast|slow: the cores of the fastest cluster (by each core's
+# maximum frequency), or the other cores, as a taskset list.  Prints nothing
+# when all cores are alike or /sys does not tell, so callers then pin nothing.
+max=0
+for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+  [ -r "$f" ] || exit 0
+  v=$(cat "$f")
+  [ "$v" -gt "$max" ] && max=$v
+done
+fast= slow=
+for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+  c=${f#/sys/devices/system/cpu/cpu}
+  c=${c%%/*}
+  if [ "$(cat "$f")" -eq "$max" ]; then
+    fast="$fast${fast:+,}$c"
+  else
+    slow="$slow${slow:+,}$c"
+  fi
+done
+[ -n "$slow" ] || exit 0
+case $1 in
+  fast) echo "$fast" ;;
+  slow) echo "$slow" ;;
+esac
