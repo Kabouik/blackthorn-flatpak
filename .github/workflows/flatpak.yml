@@ -2,10 +2,22 @@ name: Build Flatpak
 
 # Triggers:
 #   - Push to main: rebuilds on any packaging change (flatpak/ directory).
-#   - Daily schedule: checks daoc-blackthorn/blackthorn for a new release and
+#   - Hourly schedule: checks daoc-blackthorn/blackthorn for a new release and
 #     skips if the latest upstream tag already has a packaging release here.
 #   - workflow_dispatch: build a specific tag (or latest). Always creates a
 #     new packaging revision even if the upstream tag was already packaged.
+#
+# Jobs:
+#   release — resolves the upstream tag and the packaging revision.
+#   build   — one job per architecture (x86_64 on ubuntu-22.04, aarch64 on
+#             ubuntu-24.04-arm); each uploads its .flatpak bundle as an artifact.
+#   publish — main branch only: imports both bundles into one OSTree repo, so
+#             the single published remote carries x86_64 and aarch64 and
+#             `flatpak install blackthorn com.blackthorn.daoc.Launcher` picks
+#             the user's architecture; pushes the repo to R2, re-bundles both
+#             architectures with the repo URL and creates the GitHub release.
+#             Runs from other refs (workflow_dispatch on a branch) build and
+#             upload artifacts but never publish or release.
 #
 # Release tags in this repo follow the pattern vX.Y.Z-N where vX.Y.Z is the
 # upstream launcher tag and N is the packaging revision (auto-incremented).
@@ -39,10 +51,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-flatpak:
-    name: Build Flatpak
+  release:
+    name: Resolve upstream tag
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    outputs:
+      skip: ${{ steps.release.outputs.skip }}
+      upstream_tag: ${{ steps.release.outputs.upstream_tag }}
+      our_tag: ${{ steps.release.outputs.our_tag }}
     steps:
       - name: Resolve upstream tag and packaging revision
         id: release
@@ -82,25 +97,43 @@ jobs:
           echo "upstream_tag=$UPSTREAM_TAG" >> "$GITHUB_OUTPUT"
           echo "our_tag=$OUR_TAG" >> "$GITHUB_OUTPUT"
 
+  build:
+    name: Build Flatpak (${{ matrix.arch }})
+    needs: release
+    if: needs.release.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            label: x64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            label: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # aarch64 also builds FEX from source and unpacks Hangover.
+    timeout-minutes: ${{ matrix.arch == 'aarch64' && 180 || 60 }}
+    env:
+      UPSTREAM_TAG: ${{ needs.release.outputs.upstream_tag }}
+      OUR_TAG: ${{ needs.release.outputs.our_tag }}
+      BUNDLE: Blackthorn-Launcher-${{ needs.release.outputs.our_tag }}-linux-${{ matrix.label }}.flatpak
+    steps:
       - name: Check out packaging repo
-        if: steps.release.outputs.skip != 'true'
         uses: actions/checkout@v4
 
-      - name: Check out launcher source at ${{ steps.release.outputs.upstream_tag }}
-        if: steps.release.outputs.skip != 'true'
+      - name: Check out launcher source at ${{ needs.release.outputs.upstream_tag }}
         uses: actions/checkout@v4
         with:
           repository: daoc-blackthorn/blackthorn
-          ref: ${{ steps.release.outputs.upstream_tag }}
+          ref: ${{ needs.release.outputs.upstream_tag }}
           token: ${{ secrets.LAUNCHER_TOKEN }}
           path: upstream
 
       - name: Overlay packaging files onto upstream source
-        if: steps.release.outputs.skip != 'true'
         run: cp -r flatpak upstream/apps/launcher/flatpak
 
       - name: Resolve CEF runtime version from CDN and patch manifest
-        if: steps.release.outputs.skip != 'true'
         run: |
           python3 - upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml << 'PY'
           import json, re, sys, urllib.request
@@ -143,17 +176,18 @@ jobs:
           PY
 
       - name: Stamp metainfo with upstream version and date
-        if: steps.release.outputs.skip != 'true'
         run: |
-          TAG="${{ steps.release.outputs.upstream_tag }}"
+          TAG="$UPSTREAM_TAG"
           VERSION="${TAG#launcher-}"
           VERSION="${VERSION#v}"
           DATE="$(date -u +%F)"
           sed -i "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"${VERSION}\" date=\"${DATE}\"/>|" \
             upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.metainfo.xml
 
+      # generated-sources.json is architecture-neutral: flatpak-node-generator
+      # tags the Electron zips with only-arches and lists every npm tarball of
+      # the lockfile, including the arm64 prebuilts (koffi, rollup, esbuild...).
       - name: Cache npm offline sources
-        if: steps.release.outputs.skip != 'true'
         id: sources-cache
         uses: actions/cache@v4
         with:
@@ -161,15 +195,21 @@ jobs:
           key: npm-sources-${{ hashFiles('upstream/apps/launcher/package-lock.json') }}
 
       - name: Generate npm offline sources for Flatpak
-        if: steps.release.outputs.skip != 'true' && steps.sources-cache.outputs.cache-hit != 'true'
+        if: steps.sources-cache.outputs.cache-hit != 'true'
         run: |
           pip install --quiet \
             "git+https://github.com/flatpak/flatpak-builder-tools.git@74697c75b630d7330e77250fc13cb5ea688d9479#subdirectory=node"
           flatpak-node-generator --no-requests-cache npm upstream/apps/launcher/package-lock.json \
             -o upstream/apps/launcher/flatpak/generated-sources.json
 
+      - name: Free disk space (aarch64)
+        if: matrix.arch == 'aarch64'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
       - name: Install flatpak and pre-install runtimes as root
-        if: steps.release.outputs.skip != 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y flatpak flatpak-builder appstream
@@ -181,22 +221,96 @@ jobs:
             org.freedesktop.Sdk.Extension.node20//24.08 \
             org.electronjs.Electron2.BaseApp//24.08
 
+      # The x86-64 root for FEX (see the fex-rootfs module) comes from the
+      # x86_64 freedesktop runtime, downloaded here without running it. The
+      # tarball is dropped next to the manifest; the x86_64 build never sees it.
+      - name: Build the x86-64 library root for FEX (aarch64)
+        if: matrix.arch == 'aarch64'
+        run: |
+          sudo apt-get install -y xvfb ostree
+          sudo flatpak install --system -y --noninteractive --no-related --arch=x86_64 \
+            flathub org.freedesktop.Platform//24.08
+          bash flatpak/aarch64/make-x86_64-rootfs.sh \
+            /var/lib/flatpak/runtime/org.freedesktop.Platform/x86_64/24.08/active/files \
+            upstream/apps/launcher/flatpak/x86_64-rootfs.tar.gz
+          sudo flatpak uninstall --system -y --noninteractive --arch=x86_64 \
+            org.freedesktop.Platform//24.08
+          df -h /
+
       - name: Build Flatpak
-        if: steps.release.outputs.skip != 'true'
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          bundle: Blackthorn-Launcher-${{ steps.release.outputs.our_tag }}-linux-x64.flatpak
+          arch: ${{ matrix.arch }}
+          bundle: ${{ env.BUNDLE }}
           manifest-path: upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
-          cache-key: flatpak-builder-${{ steps.release.outputs.upstream_tag }}
+          cache-key: flatpak-builder-${{ needs.release.outputs.upstream_tag }}
+
+      - name: Inspect the aarch64 build
+        if: matrix.arch == 'aarch64'
+        run: |
+          REF=app/com.blackthorn.daoc.Launcher/aarch64/master
+          ls -la *.flatpak
+          df -h /
+          echo "== FEX"; ostree --repo=repo ls "$REF" /files/fex/bin
+          echo "== x86-64 root"; ostree --repo=repo ls "$REF" /files/fex/rootfs
+          echo "== Hangover"; ostree --repo=repo ls "$REF" /files/wine/bin
+          ostree --repo=repo ls "$REF" /files/wine/lib/wine/aarch64-windows | grep -E 'wowbox64|wow64fex|arm64ecfex'
+          echo "== koffi"; ostree --repo=repo ls -R "$REF" /files/lib/launcher/resources/app.asar.unpacked | grep -i 'koffi.*\.node'
+          echo "== CEF"; ostree --repo=repo ls "$REF" /files/lib/launcher/resources/cef-runtime
+          ostree --repo=repo cat "$REF" /files/lib/launcher/resources/cef-runtime/manifest.json
+          echo "== launcher binary"
+          ostree --repo=repo checkout --user-mode --subpath=/files/lib/launcher/blackthorn-launcher "$REF" launcher-bin
+          file launcher-bin
+
+      - name: Upload Flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: blackthorn-launcher-flatpak-${{ needs.release.outputs.our_tag }}-${{ matrix.arch }}
+          path: ${{ env.BUNDLE }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [release, build]
+    # Only the main branch publishes; scheduled runs are on main. Dispatches
+    # from other branches stop after the build artifacts.
+    if: needs.release.outputs.skip != 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    env:
+      UPSTREAM_TAG: ${{ needs.release.outputs.upstream_tag }}
+      OUR_TAG: ${{ needs.release.outputs.our_tag }}
+      REPO_URL: ${{ vars.FLATPAK_REPO_URL }}
+    steps:
+      - name: Download the bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: blackthorn-launcher-flatpak-${{ needs.release.outputs.our_tag }}-*
+          merge-multiple: true
+
+      - name: Install flatpak
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y flatpak ostree appstream
+
+      # One repo for both architectures: a bundle carries its whole commit, so
+      # importing each arch's bundle gives app/<id>/x86_64/master and
+      # app/<id>/aarch64/master side by side under one summary.
+      - name: Merge both architectures into one OSTree repo
+        run: |
+          ls -la *.flatpak
+          ostree init --repo=repo --mode=archive
+          for bundle in Blackthorn-Launcher-*.flatpak; do
+            flatpak build-import-bundle repo "$bundle"
+          done
+          ostree --repo=repo refs
 
       - name: Publish OSTree repo to Cloudflare R2
-        if: steps.release.outputs.skip != 'true' && vars.FLATPAK_REPO_URL != ''
+        if: vars.FLATPAK_REPO_URL != ''
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: https://${{ secrets.CF_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          REPO_URL: ${{ vars.FLATPAK_REPO_URL }}
         run: |
           flatpak build-update-repo --prune --prune-depth=2 \
             --generate-static-deltas repo
@@ -208,32 +322,23 @@ jobs:
             --endpoint-url "$R2_ENDPOINT"
 
       - name: Re-bundle with repo URL for flatpak update support
-        if: steps.release.outputs.skip != 'true' && vars.FLATPAK_REPO_URL != ''
+        if: vars.FLATPAK_REPO_URL != ''
         run: |
-          flatpak build-bundle \
-            --repo-url="${{ vars.FLATPAK_REPO_URL }}/repo/" \
-            repo \
-            "Blackthorn-Launcher-${{ steps.release.outputs.our_tag }}-linux-x64.flatpak" \
-            com.blackthorn.daoc.Launcher
+          for arch in x86_64:x64 aarch64:arm64; do
+            flatpak build-bundle --arch="${arch%%:*}" \
+              --repo-url="${REPO_URL}/repo/" \
+              repo \
+              "Blackthorn-Launcher-${OUR_TAG}-linux-${arch##*:}.flatpak" \
+              com.blackthorn.daoc.Launcher
+          done
 
-      - name: Upload Flatpak bundle
-        if: steps.release.outputs.skip != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: blackthorn-launcher-flatpak-${{ steps.release.outputs.our_tag }}
-          path: Blackthorn-Launcher-*.flatpak
-          if-no-files-found: error
-
-      - name: Publish bundle to GitHub Releases
-        if: steps.release.outputs.skip != 'true'
+      - name: Publish bundles to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LAUNCHER_TOKEN: ${{ secrets.LAUNCHER_TOKEN }}
         run: |
-          OUR_TAG="${{ steps.release.outputs.our_tag }}"
-          UPSTREAM_TAG="${{ steps.release.outputs.upstream_tag }}"
-          BUNDLE="Blackthorn-Launcher-${OUR_TAG}-linux-x64.flatpak"
-          REPO_URL="${{ vars.FLATPAK_REPO_URL }}"
+          BUNDLE_X64="Blackthorn-Launcher-${OUR_TAG}-linux-x64.flatpak"
+          BUNDLE_ARM64="Blackthorn-Launcher-${OUR_TAG}-linux-arm64.flatpak"
 
           # Find the previous upstream release to compute changelog range. This is a
           # monorepo — filter to launcher releases only, since other components
@@ -246,10 +351,10 @@ jobs:
                   | sort_by(.createdAt) | reverse | .[0].tagName // empty")
 
           {
-            echo "Flatpak packaging of upstream launcher ${UPSTREAM_TAG}."
+            echo "Flatpak packaging of upstream launcher ${UPSTREAM_TAG}, for x86_64 and aarch64."
             echo ""
             if [ -n "$REPO_URL" ]; then
-              echo "**Via repository (recommended):**"
+              echo "**Via repository (recommended, picks your architecture):**"
               echo '```'
               echo "flatpak remote-add --user blackthorn ${REPO_URL}/blackthorn.flatpakrepo"
               echo "flatpak install --user blackthorn com.blackthorn.daoc.Launcher"
@@ -261,7 +366,8 @@ jobs:
               echo "**Install:**"
             fi
             echo '```'
-            echo "flatpak install --user ${BUNDLE}"
+            echo "flatpak install --user ${BUNDLE_X64}    # x86_64"
+            echo "flatpak install --user ${BUNDLE_ARM64}  # aarch64"
             echo '```'
 
             if [ -n "$PREV_UPSTREAM_TAG" ]; then
@@ -283,6 +389,7 @@ jobs:
           } > release-notes.md
 
           gh release create "$OUR_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Blackthorn Launcher ${UPSTREAM_TAG} (Flatpak ${OUR_TAG##*-})" \
             --notes-file release-notes.md \
-            "$BUNDLE"
+            "$BUNDLE_X64" "$BUNDLE_ARM64"
