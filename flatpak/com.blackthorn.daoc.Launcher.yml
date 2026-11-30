@@ -211,6 +211,9 @@ modules:
       - -DTUNE_CPU=none
       - -DOVERRIDE_VERSION=FEX-2611.1
       - -DOVERRIDE_HASH=4f9c1f1e36443d22d7655477e34f51b95b685bf1
+      # The SDK's older fmt headers do not compile with clang 20 as consteval
+      # format strings; use the fmt submodule FEX pins.
+      - -DCMAKE_DISABLE_FIND_PACKAGE_fmt=TRUE
     post-install:
       - test -x /app/fex/bin/FEXInterpreter
       - test -x /app/fex/bin/FEXServer
