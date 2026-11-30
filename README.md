@@ -44,6 +44,18 @@ flatpak update com.blackthorn.daoc.Launcher
 
 Or let your distribution update system (e.g., GNOME Software, KDE Discover) handle it automatically.
 
+## Launcher window scale
+
+`--scale` sets the scale of the launcher window alone, without changing the
+game or the in-game UI, e.g. when the desktop scale makes the launcher larger
+than the screen:
+
+```sh
+flatpak run com.blackthorn.daoc.Launcher --scale 0.65
+```
+
+`BLACKTHORN_SCALE` sets a default (`flatpak override --user --env=BLACKTHORN_SCALE=0.65 com.blackthorn.daoc.Launcher`).
+
 
 ## Building locally
 

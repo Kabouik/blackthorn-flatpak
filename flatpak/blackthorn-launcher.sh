@@ -40,5 +40,20 @@ if [ "$(uname -m)" = aarch64 ]; then
   fi
 fi
 
+# --scale FACTOR (or --scale=FACTOR): the launcher window alone at that scale,
+# e.g. 0.65 when the desktop scale makes it larger than the screen.  The game
+# and the in-game UI are not affected.  BLACKTHORN_SCALE sets a default.
+scale=${BLACKTHORN_SCALE-}
+n=$#
+while [ "$n" -gt 0 ]; do
+  arg=$1; shift; n=$((n - 1))
+  case $arg in
+    --scale=*) scale=${arg#--scale=} ;;
+    --scale) if [ "$n" -gt 0 ]; then scale=$1; shift; n=$((n - 1)); fi ;;
+    *) set -- "$@" "$arg" ;;
+  esac
+done
+[ -n "$scale" ] && set -- --force-device-scale-factor="$scale" "$@"
+
 exec zypak-wrapper /app/lib/launcher/blackthorn-launcher "$@" \
   >>"$LOG_DIR/launcher.log" 2>&1
