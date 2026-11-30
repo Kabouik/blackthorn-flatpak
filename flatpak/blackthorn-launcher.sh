@@ -19,5 +19,26 @@ mkdir -p "${XDG_CONFIG_HOME}/com.blackthorn"
 
 LOG_DIR="${XDG_CACHE_HOME}/blackthorn"
 mkdir -p "$LOG_DIR"
+
+# aarch64: Wine is Hangover (see the hangover module in the manifest); the
+# in-game UI host runs through FEX from a wrapper inside the CEF runtime, which
+# needs nothing from here.
+if [ "$(uname -m)" = aarch64 ]; then
+  # 32-bit x86 backend inside Hangover: wowbox64.dll (Box64, measured faster
+  # for this game) or libwow64fex.dll (FEX). A HODLL set by the user wins.
+  export HODLL="${HODLL:-wowbox64.dll}"
+  # A Hangover prefix is an ARM64 prefix and cannot share a path with an x86-64
+  # Wine prefix, so the default lives apart from ~/.wine. A prefix set in the
+  # launcher settings (linuxWinePrefix) still takes precedence over WINEPREFIX.
+  export WINEPREFIX="${WINEPREFIX:-${XDG_DATA_HOME}/blackthorn/wine-hangover}"
+  # Creating the prefix takes longer on a phone than the launcher's 45 s Wine
+  # pre-launch check allows, so start it in the background on first run.
+  if [ ! -e "${WINEPREFIX}/system.reg" ]; then
+    mkdir -p "$WINEPREFIX"
+    WINEDEBUG=-all nohup /app/wine/bin/wine wineboot --init \
+      >>"$LOG_DIR/wineboot.log" 2>&1 &
+  fi
+fi
+
 exec zypak-wrapper /app/lib/launcher/blackthorn-launcher "$@" \
   >>"$LOG_DIR/launcher.log" 2>&1
