@@ -1,7 +1,47 @@
 #!/bin/sh
-# --version: the upstream launcher version, the Flatpak release and its commit.
+usage() {
+  cat <<'EOF'
+Usage: flatpak run com.blackthorn.daoc.Launcher [OPTIONS]
+
+  --scale FACTOR   Scale the launcher window alone (e.g. 0.65); the game and
+                   the in-game UI keep their size.
+  --no-hide        Keep the launcher visible while the game runs.
+EOF
+  [ "$(uname -m)" = aarch64 ] && cat <<'EOF'
+  --box64-safe     Run the game with Box64's default translation: slower,
+                   use it if the game hangs or freezes.
+EOF
+  cat <<'EOF'
+  --version        Print the launcher version, the Flatpak release and its commit.
+  --help           Print this help.
+
+Other Chromium switches are passed to the launcher as given.
+
+Environment (set with flatpak override --user --env=NAME=VALUE):
+
+  BLACKTHORN_SCALE=FACTOR    Default for --scale.
+  BT_LAUNCHER_ENABLE_GPU=1   Draw the launcher window on the GPU (software by default).
+  BTUI_CEF_MODE=0            Disable the in-game UI.
+  BT_LAUNCHER_WINE_BINARY    Wine to run the game with, if none is set in the settings.
+  WINEPREFIX                 Wine prefix, if none is set in the settings.
+EOF
+  [ "$(uname -m)" = aarch64 ] && cat <<'EOF'
+  BLACKTHORN_BOX64_SAFE=1    Same as --box64-safe.
+  BOX64_*                    Box64 settings; they take precedence over the defaults.
+  HODLL=DLL                  32-bit x86 backend: wowbox64.dll (Box64, default)
+                             or libwow64fex.dll (FEX).
+  BLACKTHORN_GAME_CPUS=LIST  CPUs for the game (taskset list, or "all");
+                             default: the fastest cores.
+  BLACKTHORN_UI_CPUS=LIST    CPUs for the in-game UI host; default: the slowest cores.
+  BLACKTHORN_CEF_HOST_ARGS   Extra arguments for the in-game UI host.
+EOF
+}
+
 for arg; do
-  [ "$arg" = --version ] && { cat /app/share/blackthorn/version; exit 0; }
+  case $arg in
+    --version) cat /app/share/blackthorn/version; exit 0 ;;
+    --help) usage; exit 0 ;;
+  esac
 done
 
 export TMPDIR="${XDG_RUNTIME_DIR}/app/${FLATPAK_ID}"
@@ -49,16 +89,28 @@ fi
 # e.g. 0.65 when the desktop scale makes it larger than the screen.  The game
 # and the in-game UI are not affected.  BLACKTHORN_SCALE sets a default.
 scale=${BLACKTHORN_SCALE-}
+box64_safe=${BLACKTHORN_BOX64_SAFE-}
 n=$#
 while [ "$n" -gt 0 ]; do
   arg=$1; shift; n=$((n - 1))
   case $arg in
     --scale=*) scale=${arg#--scale=} ;;
     --scale) if [ "$n" -gt 0 ]; then scale=$1; shift; n=$((n - 1)); fi ;;
+    --box64-safe) box64_safe=1 ;;
     *) set -- "$@" "$arg" ;;
   esac
 done
 [ -n "$scale" ] && set -- --force-device-scale-factor="$scale" "$@"
+
+# aarch64: faster Box64 translation for the game.  On a Pro¹x (Snapdragon 662),
+# standing still in the world: 19.3 fps median with these, 12.7 without.  Both
+# can hang the game while it loads or freeze its 3D view (seen in 3 of 6
+# tries); --box64-safe turns them off.  BOX64_DYNAREC_WAIT=0 is left out: the
+# game never drew a frame with it ("Ask to run at NULL").
+if [ "$(uname -m)" = aarch64 ] && [ "${box64_safe:-0}" = 0 ]; then
+  export BOX64_DYNAREC_BIGBLOCK="${BOX64_DYNAREC_BIGBLOCK:-2}"
+  export BOX64_DYNAREC_CALLRET="${BOX64_DYNAREC_CALLRET:-1}"
+fi
 
 exec zypak-wrapper /app/lib/launcher/blackthorn-launcher "$@" \
   >>"$LOG_DIR/launcher.log" 2>&1
