@@ -142,7 +142,7 @@ jobs:
       - name: Resolve CEF runtime version from CDN and patch manifest
         run: |
           python3 - upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml << 'PY'
-          import json, re, sys, urllib.request
+          import json, re, sys, urllib.error, urllib.request
           from pathlib import Path
 
           yml_path = Path(sys.argv[1])
@@ -178,6 +178,17 @@ jobs:
               r'(url: https://client\.blackthorn-daoc\.com/cef/linux-x64/btui-cef-linux-x64-[\d.]+\.zip\n\s+sha256: )[a-f0-9]{64}',
               lambda m: m.group(1) + sha256, yml)
           print(f"CEF {version} (protocol {cef['protocolVersion']}, registry {cef['registryVersion']})")
+
+          # We build the arm64 in-game UI runtime only until upstream publishes
+          # one; say so on every build once it does.
+          try:
+              urllib.request.urlopen(urllib.request.Request(
+                  "https://client.blackthorn-daoc.com/cef/linux-arm64/manifest.json",
+                  headers={"User-Agent": "blackthorn-flatpak-ci"}))
+              print("::warning::Upstream now publishes a linux-arm64 CEF runtime: "
+                    "fetch it instead of building module btui-cef-arm64.")
+          except urllib.error.HTTPError:
+              pass
 
           # aarch64 builds the in-game UI host themselves against the CEF
           # version upstream pins in scripts/cef-dev.mjs; take that version's
