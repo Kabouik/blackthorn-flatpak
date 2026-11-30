@@ -16,8 +16,8 @@ name: Build Flatpak
 #   publish — main branch only: imports both bundles into one OSTree repo, so
 #             the single published remote carries x86_64 and aarch64 and
 #             `flatpak install blackthorn com.blackthorn.daoc.Launcher` picks
-#             the user's architecture; pushes the repo to R2, re-bundles both
-#             architectures with the repo URL and creates the GitHub release.
+#             the user's architecture; pushes the repo to R2 and creates the
+#             GitHub release with the two bundles built by the build jobs.
 #             Runs from other refs (workflow_dispatch on a branch) build and
 #             upload artifacts but never publish or release.
 #
@@ -282,6 +282,17 @@ jobs:
           ostree --repo=repo checkout --user-mode --subpath=/files/lib/launcher/blackthorn-launcher "$REF" launcher-bin
           file launcher-bin/*
 
+      # The bundle with the repository URL (for flatpak update) is built here,
+      # from this job's own build repo, which holds every object of the commit;
+      # bundling from the merged repo in the publish job failed on a missing
+      # file object after the import.
+      - name: Re-bundle with repo URL for flatpak update support
+        if: vars.FLATPAK_REPO_URL != ''
+        run: |
+          flatpak build-bundle --arch=${{ matrix.arch }} \
+            --repo-url="${{ vars.FLATPAK_REPO_URL }}/repo/" \
+            repo "$BUNDLE" com.blackthorn.daoc.Launcher
+
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
         with:
@@ -341,17 +352,7 @@ jobs:
           aws s3 cp blackthorn.flatpakrepo s3://blackthorn-flatpak/blackthorn.flatpakrepo \
             --endpoint-url "$R2_ENDPOINT"
 
-      - name: Re-bundle with repo URL for flatpak update support
-        if: vars.FLATPAK_REPO_URL != ''
-        run: |
-          for arch in x86_64:x64 aarch64:arm64; do
-            flatpak build-bundle --arch="${arch%%:*}" \
-              --repo-url="${REPO_URL}/repo/" \
-              repo \
-              "Blackthorn-Launcher-${OUR_TAG}-linux-${arch##*:}.flatpak" \
-              com.blackthorn.daoc.Launcher
-          done
-
+      # The downloaded bundles already embed the repository URL (build job).
       - name: Publish bundles to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
