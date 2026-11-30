@@ -44,17 +44,35 @@ flatpak update com.blackthorn.daoc.Launcher
 
 Or let your distribution update system (e.g., GNOME Software, KDE Discover) handle it automatically.
 
-## Launcher window scale
+## Options
 
-`--scale` sets the scale of the launcher window alone, without changing the
-game or the in-game UI, e.g. when the desktop scale makes the launcher larger
-than the screen:
-
-```sh
-flatpak run com.blackthorn.daoc.Launcher --scale 0.65
 ```
+flatpak run com.blackthorn.daoc.Launcher [OPTIONS]
 
-`BLACKTHORN_SCALE` sets a default (`flatpak override --user --env=BLACKTHORN_SCALE=0.65 com.blackthorn.daoc.Launcher`).
+  --scale FACTOR   Scale the launcher window alone (e.g. 0.65); the game and
+                   the in-game UI keep their size.
+  --no-hide        Keep the launcher visible while the game runs.
+  --version        Print the launcher version, the Flatpak release and its commit.
+
+Other Chromium switches are passed to the launcher as given.
+
+Environment (set with flatpak override --user --env=NAME=VALUE):
+
+  BLACKTHORN_SCALE=FACTOR    Default for --scale.
+  BT_LAUNCHER_ENABLE_GPU=1   Draw the launcher window on the GPU (software by default).
+  BTUI_CEF_MODE=0            Disable the in-game UI.
+  BT_LAUNCHER_WINE_BINARY    Wine to run the game with, if none is set in the settings.
+  WINEPREFIX                 Wine prefix, if none is set in the settings.
+
+aarch64 only:
+
+  HODLL=DLL                  32-bit x86 backend: wowbox64.dll (Box64, default)
+                             or libwow64fex.dll (FEX).
+  BLACKTHORN_GAME_CPUS=LIST  CPUs for the game (taskset list, or "all");
+                             default: the fastest cores.
+  BLACKTHORN_UI_CPUS=LIST    CPUs for the in-game UI host; default: the slowest cores.
+  BLACKTHORN_CEF_HOST_ARGS   Extra arguments for the in-game UI host.
+```
 
 
 ## Building locally

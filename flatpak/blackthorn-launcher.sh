@@ -1,4 +1,9 @@
 #!/bin/sh
+# --version: the upstream launcher version, the Flatpak release and its commit.
+for arg; do
+  [ "$arg" = --version ] && { cat /app/share/blackthorn/version; exit 0; }
+done
+
 export TMPDIR="${XDG_RUNTIME_DIR}/app/${FLATPAK_ID}"
 export PATH="/app/wine/bin:$PATH"
 

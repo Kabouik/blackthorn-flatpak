@@ -325,6 +325,13 @@ modules:
 
       # Wrapper script, desktop entry, icon, AppStream metadata
       - install -Dm755 flatpak/blackthorn-launcher.sh /app/bin/blackthorn-launcher
+      # Versions for --version; CI writes flatpak/version, a local build has none.
+      - |
+        if [ ! -f flatpak/version ]; then
+          printf 'Blackthorn Launcher %s\nFlatpak: local build\n' \
+            "$(node -e "process.stdout.write(require('./package.json').version)")" > flatpak/version
+        fi
+        install -Dm644 flatpak/version /app/share/blackthorn/version
       - install -Dm644 build/icons/icon.png
           /app/share/icons/hicolor/512x512/apps/com.blackthorn.daoc.Launcher.png
       - install -Dm644 flatpak/com.blackthorn.daoc.Launcher.desktop
