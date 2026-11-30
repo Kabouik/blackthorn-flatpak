@@ -179,7 +179,7 @@ jobs:
           print(f"CEF {version} (protocol {cef['protocolVersion']}, registry {cef['registryVersion']})")
           PY
 
-      - name: Stamp metainfo with upstream version and date
+      - name: Stamp metainfo and --version with the versions
         run: |
           TAG="$UPSTREAM_TAG"
           VERSION="${TAG#launcher-}"
@@ -187,6 +187,10 @@ jobs:
           DATE="$(date -u +%F)"
           sed -i "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"${VERSION}\" date=\"${DATE}\"/>|" \
             upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.metainfo.xml
+          # Shown by --version.
+          printf 'Blackthorn Launcher %s\nFlatpak release %s (commit %s)\n' \
+            "$VERSION" "$OUR_TAG" "$(git rev-parse --short HEAD)" \
+            > upstream/apps/launcher/flatpak/version
 
       # generated-sources.json is architecture-neutral: flatpak-node-generator
       # tags the Electron zips with only-arches and lists every npm tarball of

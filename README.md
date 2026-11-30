@@ -52,6 +52,7 @@ flatpak run com.blackthorn.daoc.Launcher [OPTIONS]
   --scale FACTOR   Scale the launcher window alone (e.g. 0.65); the game and
                    the in-game UI keep their size.
   --no-hide        Keep the launcher visible while the game runs.
+  --version        Print the launcher version, the Flatpak release and its commit.
 
 Other Chromium switches are passed to the launcher as given.
 
