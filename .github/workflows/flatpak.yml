@@ -265,7 +265,7 @@ jobs:
           ostree --repo=repo cat "$REF" /files/lib/launcher/resources/cef-runtime/manifest.json
           echo "== launcher binary"
           ostree --repo=repo checkout --user-mode --subpath=/files/lib/launcher/blackthorn-launcher "$REF" launcher-bin
-          file launcher-bin
+          file launcher-bin/*
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
