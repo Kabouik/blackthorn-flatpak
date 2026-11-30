@@ -21,8 +21,9 @@ LOG_DIR="${XDG_CACHE_HOME}/blackthorn"
 mkdir -p "$LOG_DIR"
 
 # aarch64: Wine is Hangover (see the hangover module in the manifest); the
-# in-game UI host runs through FEX from a wrapper inside the CEF runtime, which
-# needs nothing from here.
+# in-game UI host is our native arm64 build (module btui-cef-arm64), pinned to
+# the slower cores by a wrapper inside the CEF runtime, which needs nothing
+# from here.
 if [ "$(uname -m)" = aarch64 ]; then
   # 32-bit x86 backend inside Hangover: wowbox64.dll (Box64, measured faster
   # for this game) or libwow64fex.dll (FEX). A HODLL set by the user wins.

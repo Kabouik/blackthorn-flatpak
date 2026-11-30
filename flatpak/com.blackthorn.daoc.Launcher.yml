@@ -5,12 +5,9 @@ sdk: org.freedesktop.Sdk
 base: org.electronjs.Electron2.BaseApp
 base-version: '24.08'
 
-# Provides node/npm during the build (not included in freedesktop SDK by default).
-# llvm20 provides clang for the aarch64-only fex module (the SDK ships no clang
-# binary); nothing on x86_64 uses it.
+# Provides node/npm during the build (not included in freedesktop SDK by default)
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.node20
-  - org.freedesktop.Sdk.Extension.llvm20
 
 command: blackthorn-launcher
 
@@ -189,104 +186,53 @@ modules:
         commands:
           - exec /app/wine/bin/wine winecfg "$@"
 
-  # aarch64: FEX-Emu, used only to run the upstream in-game UI host
-  # (btui_cef_host, btui_window_control), which upstream ships for linux-x64
-  # only. The launcher itself and Wine run natively. Drop this module, the
-  # fex-rootfs module, flatpak/aarch64/repack-cef.py and
-  # flatpak/aarch64/patch-launcher.sh once upstream publishes a linux-arm64 CEF
-  # runtime. Built with clang from the llvm20 SDK extension (FEX does not build
-  # with GCC); LTO is off to keep the build simple; TUNE_CPU=none keeps the
-  # binary generic instead of tuned for the build machine. Tests, the Qt
-  # FEXConfig GUI and telemetry are off, so the test-binary and thunk
-  # submodules are not fetched.
-  - name: fex
-    only-arches: [aarch64]
-    buildsystem: cmake-ninja
-    builddir: true
-    build-options:
-      prepend-path: /usr/lib/sdk/llvm20/bin
-      prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
-    config-opts:
-      - -DCMAKE_INSTALL_PREFIX=/app/fex
-      - -DCMAKE_BUILD_TYPE=Release
-      - -DCMAKE_C_COMPILER=clang
-      - -DCMAKE_CXX_COMPILER=clang++
-      - -DBUILD_TESTING=OFF
-      - -DBUILD_FEXCONFIG=OFF
-      - -DENABLE_CCACHE=OFF
-      - -DENABLE_LTO=OFF
-      - -DENABLE_OFFLINE_TELEMETRY=OFF
-      - -DTUNE_CPU=none
-      - -DOVERRIDE_VERSION=FEX-2611.1
-      - -DOVERRIDE_HASH=4f9c1f1e36443d22d7655477e34f51b95b685bf1
-      # The SDK's older fmt headers do not compile with clang 20 as consteval
-      # format strings; use the fmt submodule FEX pins.
-      - -DCMAKE_DISABLE_FIND_PACKAGE_fmt=TRUE
-    post-install:
-      - test -x /app/fex/bin/FEX
-      - test -x /app/fex/bin/FEXServer
-    cleanup:
-      - /fex/include
-      - /fex/lib/binfmt.d
-      - /fex/share/binfmts
-    sources:
-      - type: git
-        url: https://github.com/FEX-Emu/FEX.git
-        tag: FEX-2611.1
-        commit: 4f9c1f1e36443d22d7655477e34f51b95b685bf1
-        disable-submodules: true
-      # Submodules at the commits recorded by the FEX-2611.1 tag.
-      - type: git
-        url: https://github.com/Sonicadvance1/cpp-optparse.git
-        commit: 9f94388a339fcbb0bc95c17768eb786c85988f6e
-        dest: Source/Common/cpp-optparse
-      - type: git
-        url: https://github.com/fmtlib/fmt.git
-        commit: c07e2aa4b130b4fd359a1c6455a5201b17af01fa
-        dest: External/fmt
-      - type: git
-        url: https://github.com/FEX-Emu/drm-headers.git
-        commit: 3e49836995c1dcb3df709440ad2f270b569c6a5f
-        dest: External/drm-headers
-      - type: git
-        url: https://github.com/Cyan4973/xxHash.git
-        commit: e626a72bc2321cd320e953a0ccf1584cad60f363
-        dest: External/xxhash
-      - type: git
-        url: https://github.com/FEX-Emu/jemalloc.git
-        commit: 8436195ad5e1bc347d9b39743af3d29abee59f06
-        dest: External/jemalloc_glibc
-      - type: git
-        url: https://github.com/ericniebler/range-v3.git
-        commit: ca1388fb9da8e69314dda222dc7b139ca84e092f
-        dest: External/range-v3
-      - type: git
-        url: https://github.com/martinus/unordered_dense.git
-        commit: 3234af2c03549bc85656bfd3a86993bf1cd8aef1
-        dest: External/unordered_dense
-      - type: git
-        url: https://github.com/FEX-Emu/rpmalloc.git
-        commit: ed227446afce6ff505b312bae1e10a3daaeeea39
-        dest: External/rpmalloc
-
-  # aarch64: x86-64 library root for FEX, built by the CI job from the x86_64
-  # org.freedesktop.Platform 24.08 runtime (flatpak/aarch64/make-x86_64-rootfs.sh)
-  # and pruned to what a CEF/Chromium binary can use. Paths missing from the
-  # root fall back to the sandbox's own files (fonts, /etc, shared data). It is
-  # a real tree rather than symlinks into the runtime: FEX re-roots absolute
-  # symlinks that leave the root.
-  - name: fex-rootfs
+  # aarch64: the in-game UI host (btui_cef_host, btui_window_control) built
+  # natively from the launcher's native/btui-ingame sources against the official
+  # CEF linuxarm64 minimal distribution of the version upstream pins in
+  # scripts/cef-dev.mjs (CI patches the URL and sha1 below from that file and
+  # from cef-builds.spotifycdn.com/index.json). Upstream publishes a linux-x64
+  # runtime only; this arm64 runtime is ours. It mirrors the x64 archive's
+  # layout, with the Windows helper (btui_game_launcher.exe, a PE file) taken
+  # from the x64 archive unchanged, and its manifest says architecture arm64.
+  # Replace this module with upstream's linux-arm64 runtime when one exists, and
+  # then drop flatpak/aarch64/make-cef-arm64-runtime.py and patch-launcher.sh.
+  - name: btui-cef-arm64
     only-arches: [aarch64]
     buildsystem: simple
     build-commands:
-      - install -d /app/fex/rootfs
-      - tar -xzf x86_64-rootfs.tar.gz -C /app/fex/rootfs
-      - test -e /app/fex/rootfs/lib64/ld-linux-x86-64.so.2
-      - test -e /app/fex/rootfs/usr/lib/x86_64-linux-gnu/libnss3.so
+      - |
+        set -e
+        tar xf cef_binary_*_linuxarm64_minimal.tar.bz2
+        cef=$(ls -d cef_binary_*_linuxarm64_minimal)
+        # CEF's own flags carry -Werror for a compiler and architecture it did
+        # not test the wrapper with; keep warnings as warnings.
+        sed -i '/-Werror/d' "$cef/cmake/cef_variables.cmake"
+        cmake -S btui-ingame -B build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DBUILD_TESTING=OFF \
+          -DBTUI_BUILD_BRIDGE=OFF \
+          -DBTUI_BUILD_CEF_HOST=ON \
+          -DBTUI_CEF_ROOT="$PWD/$cef"
+        cmake --build build --parallel "${FLATPAK_BUILDER_N_JOBS:-4}"
+      # Assemble the archive and its manifest (and check the binaries' NEEDED
+      # libraries against the runtime); the launcher module embeds them.
+      - python3 make-cef-arm64-runtime.py build/bin btui-cef-linux-x64-*.zip btui-ingame/include/btui/protocol.h /app/share/blackthorn-cef-arm64
+    cleanup:
+      - /share/blackthorn-cef-arm64
     sources:
-      # Produced next to this manifest by the aarch64 CI job; not kept in git.
+      - type: dir
+        path: ../native/btui-ingame
+        dest: btui-ingame
       - type: file
-        path: x86_64-rootfs.tar.gz
+        path: aarch64/make-cef-arm64-runtime.py
+      # Version, URL and sha1 are patched by CI from upstream's pin.
+      - type: file
+        url: https://cef-builds.spotifycdn.com/cef_binary_150.0.11+gb887805+chromium-150.0.7871.115_linuxarm64_minimal.tar.bz2
+        sha1: 01e96cc7d4bb9d4a79f5b260365811584bac3335
+      # Upstream's x64 archive, for its architecture-independent files.
+      - type: file
+        url: https://client.blackthorn-daoc.com/cef/linux-x64/btui-cef-linux-x64-1.0.52.zip
+        sha256: bf45af8f69aac2b7b7e4bd6daf35a718c81ec1079025237ba5b257b37968de0a
 
   - name: blackthorn-launcher
     buildsystem: simple
@@ -299,14 +245,15 @@ modules:
       - |
         printf '%s\n' '{"version":"1.0.52","platform":"linux","architecture":"x64","protocolVersion":4,"registryVersion":7,"archiveUrl":"https://client.blackthorn-daoc.com/cef/linux-x64/btui-cef-linux-x64-1.0.52.zip","archiveFile":"btui-cef-linux-x64-1.0.52.zip","sha256":"bf45af8f69aac2b7b7e4bd6daf35a718c81ec1079025237ba5b257b37968de0a"}' > build/cef-runtime/manifest.json
 
-      # aarch64: upstream has no linux-arm64 CEF runtime, so the x64 archive is
-      # repacked: btui_cef_host and btui_window_control become wrappers that run
-      # the real x86-64 binaries through FEX with the bundled library root, and
-      # manifest.json gets the repacked archive's sha256. The launcher reads the
-      # embedded manifest whenever resources/cef-runtime exists, so the CDN is
-      # never consulted and cannot replace the repacked runtime.
+      # aarch64: embed our native arm64 CEF runtime (module btui-cef-arm64)
+      # instead of upstream's x64 archive. The launcher reads the embedded
+      # manifest whenever resources/cef-runtime exists, so the CDN's x64 runtime
+      # never replaces it.
       - |
-        [ "$(uname -m)" != aarch64 ] || python3 flatpak/aarch64/repack-cef.py build/cef-runtime /app/fex/rootfs
+        if [ "$(uname -m)" = aarch64 ]; then
+          rm -f build/cef-runtime/*
+          cp /app/share/blackthorn-cef-arm64/* build/cef-runtime/
+        fi
 
       # The "prepare" script installs husky git hooks and assumes it's running
       # inside the full blackthorn monorepo (climbs two dirs to the repo root);
@@ -317,8 +264,8 @@ modules:
       # Install npm dependencies from the offline cache produced by setup.sh
       - npm ci --offline
 
-      # aarch64: let the launcher use the (FEX-run) linux-x64 CEF runtime on
-      # linux/arm64, where upstream's target table would throw at start-up.
+      # aarch64: let the launcher accept the arm64 CEF runtime on linux/arm64,
+      # where upstream's target table would throw at start-up.
       - |
         [ "$(uname -m)" != aarch64 ] || sh flatpak/aarch64/patch-launcher.sh
 
@@ -392,7 +339,6 @@ modules:
           - artifacts
           - build/cef-runtime
           - build/native-tests
-          - flatpak/x86_64-rootfs.tar.gz
 
       # Bundled CEF runtime — extracted by the launcher on first run to XDG_DATA_HOME.
       # Update version, sha256, and manifest.json in build-commands together when bumping.
