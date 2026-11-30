@@ -47,7 +47,7 @@ excludes=(
   './share/python3*' ./share/gettext './share/gettext-*' ./share/licenses ./share/metainfo ./share/xml
   ./share/thumbnailers ./share/gtk-4.0 ./share/drirc.d ./share/vdpau ./share/libdrm ./share/i18n
   ./share/pixmaps ./share/gnome ./share/sounds ./share/polkit-1 ./share/dconf ./share/emacs
-  ./share/nano ./share/vim ./share/readline ./share/tabset
+  ./share/nano ./share/vim ./share/readline ./share/tabset ./share/mythes ./share/hunspell ./share/hyphen
 )
 
 tmp=$(mktemp -d)
@@ -69,4 +69,5 @@ tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - .
 
 echo "x86-64 root: $(du -sh "$tmp" | cut -f1) unpacked, $(du -h "$out" | cut -f1) packed"
 echo "largest files:"
-find "$tmp" -type f -printf '%s %P\n' | sort -rn | head -25 | awk '{printf "  %6.1f MB  %s\n", $1/1048576, $2}'
+# No pipe into head: with pipefail, sort would die of SIGPIPE and fail the script.
+find "$tmp" -type f -printf '%s %P\n' | sort -rn | awk 'NR <= 25 {printf "  %6.1f MB  %s\n", $1/1048576, $2}'
