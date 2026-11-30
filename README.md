@@ -55,7 +55,7 @@ flatpak run org.flatpak.Builder --user --install --force-clean \
 
 ## aarch64 (arm64) build
 
-The same manifest also builds for aarch64 (for example a Linux phone). Differences from the x86_64 package:
+The same manifest also builds for aarch64. Differences from the x86_64 package:
 
 - **Wine** is [Hangover](https://github.com/AndreRH/hangover) 11.16: an ARM64 Wine with x86 emulation inside Wine. 32-bit x86 programs run through Box64 by default (`HODLL=wowbox64.dll`, measured faster for this game); set `HODLL=libwow64fex.dll` in the environment (`flatpak override --user --env=HODLL=libwow64fex.dll com.blackthorn.daoc.Launcher`) to use FEX instead. The default prefix is `~/.local/share/blackthorn/wine-hangover` and is created in the background on first start; a prefix made by the x86_64 package cannot be reused. A different prefix can be set in the launcher settings.
 - **In-game UI (CEF)**: upstream only ships it for x86-64, so the bundled runtime is repacked at build time to run through [FEX-Emu](https://github.com/FEX-Emu/FEX) with an x86-64 library root taken from the x86_64 freedesktop runtime. This is isolated in the `fex` and `fex-rootfs` modules and `flatpak/aarch64/`, to be dropped when upstream publishes an arm64 runtime.
