@@ -207,7 +207,11 @@ modules:
         # CEF's own flags carry -Werror for a compiler and architecture it did
         # not test the wrapper with; keep warnings as warnings.
         sed -i '/-Werror/d' "$cef/cmake/cef_variables.cmake"
+        # The distribution's own top-level CMakeLists detects arm64, but the
+        # launcher includes cef_variables.cmake directly, which otherwise
+        # assumes x86_64 from the pointer size and passes -m64.
         cmake -S btui-ingame -B build -G Ninja \
+          -DPROJECT_ARCH=arm64 \
           -DCMAKE_BUILD_TYPE=Release \
           -DBUILD_TESTING=OFF \
           -DBTUI_BUILD_BRIDGE=OFF \
