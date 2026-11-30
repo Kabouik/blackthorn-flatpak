@@ -9,7 +9,7 @@ UI host for x86-64 only, so in the archive:
 
   * btui_cef_host and btui_window_control are renamed <name>.x86_64;
   * sh wrappers with the original names exec the real binaries through
-    /app/fex/bin/FEXInterpreter with FEX_ROOTFS set. Chromium spawns its child
+    /app/fex/bin/FEX with FEX_ROOTFS set. Chromium spawns its child
     processes through /proc/self/exe, which FEX resolves to the real binary, so
     children never go through the wrapper. The launcher's process scan matches
     on "btui_cef_host" in the command line, which the real binary's path keeps;
@@ -51,7 +51,7 @@ real="$here/@NAME@.x86_64"
 [ -x "$real" ] || chmod 0755 "$real"
 export FEX_ROOTFS="${FEX_ROOTFS:-/app/fex/rootfs}"
 export PATH="/app/fex/bin:$PATH"
-@EXTRA@exec /app/fex/bin/FEXInterpreter "$real" "$@"
+@EXTRA@exec /app/fex/bin/FEX "$real" "$@"
 """
 
 # Browser process only (children carry --type=): a hook for trying Chromium

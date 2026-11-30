@@ -215,7 +215,7 @@ modules:
       # format strings; use the fmt submodule FEX pins.
       - -DCMAKE_DISABLE_FIND_PACKAGE_fmt=TRUE
     post-install:
-      - test -x /app/fex/bin/FEXInterpreter
+      - test -x /app/fex/bin/FEX
       - test -x /app/fex/bin/FEXServer
     cleanup:
       - /fex/include
