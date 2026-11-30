@@ -223,6 +223,7 @@ jobs:
             org.freedesktop.Platform//24.08 \
             org.freedesktop.Sdk//24.08 \
             org.freedesktop.Sdk.Extension.node20//24.08 \
+            org.freedesktop.Sdk.Extension.llvm20//24.08 \
             org.electronjs.Electron2.BaseApp//24.08
 
       # The x86-64 root for FEX (see the fex-rootfs module) comes from the

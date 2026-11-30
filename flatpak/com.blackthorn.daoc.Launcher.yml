@@ -5,9 +5,12 @@ sdk: org.freedesktop.Sdk
 base: org.electronjs.Electron2.BaseApp
 base-version: '24.08'
 
-# Provides node/npm during the build (not included in freedesktop SDK by default)
+# Provides node/npm during the build (not included in freedesktop SDK by default).
+# llvm20 provides clang for the aarch64-only fex module (the SDK ships no clang
+# binary); nothing on x86_64 uses it.
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.node20
+  - org.freedesktop.Sdk.Extension.llvm20
 
 command: blackthorn-launcher
 
@@ -183,14 +186,18 @@ modules:
   # only. The launcher itself and Wine run natively. Drop this module, the
   # fex-rootfs module, flatpak/aarch64/repack-cef.py and
   # flatpak/aarch64/patch-launcher.sh once upstream publishes a linux-arm64 CEF
-  # runtime. Built with the SDK's clang (FEX does not build with GCC); LTO is
-  # off because the SDK has no lld; TUNE_CPU=none keeps the binary generic
-  # instead of tuned for the build machine. Tests, the Qt FEXConfig GUI and
-  # telemetry are off, so the test-binary and thunk submodules are not fetched.
+  # runtime. Built with clang from the llvm20 SDK extension (FEX does not build
+  # with GCC); LTO is off to keep the build simple; TUNE_CPU=none keeps the
+  # binary generic instead of tuned for the build machine. Tests, the Qt
+  # FEXConfig GUI and telemetry are off, so the test-binary and thunk
+  # submodules are not fetched.
   - name: fex
     only-arches: [aarch64]
     buildsystem: cmake-ninja
     builddir: true
+    build-options:
+      prepend-path: /usr/lib/sdk/llvm20/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
     config-opts:
       - -DCMAKE_INSTALL_PREFIX=/app/fex
       - -DCMAKE_BUILD_TYPE=Release
