@@ -30,6 +30,8 @@ EOF
   [ "$(uname -m)" = aarch64 ] && cat <<'EOF'
   BLACKTHORN_BOX64_FAST=1    Same as --box64-fast.
   BOX64_*                    Box64 settings; they take precedence over --box64-fast.
+  BLACKTHORN_DXVK=0|1        The game through wined3d (0) or DXVK (1); by default
+                             DXVK when a GPU offers Vulkan 1.3.
   HODLL=DLL                  32-bit x86 backend: wowbox64.dll (Box64, default)
                              or libwow64fex.dll (FEX).
   BLACKTHORN_GAME_CPUS=LIST  CPUs for the game (taskset list, or "all");

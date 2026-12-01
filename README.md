@@ -76,6 +76,8 @@ aarch64 only:
   BLACKTHORN_BOX64_FAST=1    Same as --box64-fast.
   BOX64_*                    Box64 settings; they take precedence over --box64-fast
                              (BOX64_DYNAREC_BIGBLOCK=2, BOX64_DYNAREC_CALLRET=1).
+  BLACKTHORN_DXVK=0|1        The game through wined3d (0) or DXVK (1); by default
+                             DXVK when a GPU offers Vulkan 1.3.
   HODLL=DLL                  32-bit x86 backend: wowbox64.dll (Box64, default)
                              or libwow64fex.dll (FEX).
   BLACKTHORN_GAME_CPUS=LIST  CPUs for the game (taskset list, or "all");
@@ -100,6 +102,6 @@ The same manifest also builds for aarch64. Differences from the x86_64 package:
 - **Wine** is [Hangover](https://github.com/AndreRH/hangover) 11.16: an ARM64 Wine with x86 emulation inside Wine. 32-bit x86 programs run through Box64 by default (`HODLL=wowbox64.dll`, measured faster for this game); set `HODLL=libwow64fex.dll` in the environment (`flatpak override --user --env=HODLL=libwow64fex.dll com.blackthorn.daoc.Launcher`) to use FEX instead. The default prefix is `~/.local/share/blackthorn/wine-hangover` and is created in the background on first start; a prefix made by the x86_64 package cannot be reused. A different prefix can be set in the launcher settings.
 - **In-game UI (CEF)**: upstream only ships it for x86-64, so this package builds the host (`btui_cef_host`, `btui_window_control`) natively for arm64 from upstream's sources against the official CEF linuxarm64 distribution of the version upstream pins (module `btui-cef-arm64`, `flatpak/aarch64/`). On a big.LITTLE device it runs on the slower cores and the game on the fastest ones (`BLACKTHORN_UI_CPUS`, `BLACKTHORN_GAME_CPUS` override; see `flatpak/aarch64/blackthorn-cpus`). To be replaced by upstream's linux-arm64 runtime when it exists.
 - The launcher itself is a native arm64 Electron build.
-- The game uses wined3d (OpenGL); DXVK is not bundled.
+- The game draws through [DXVK](https://github.com/doitsujin/dxvk) 2.7.1 (Direct3D 9 on Vulkan) when a GPU offers Vulkan 1.3, otherwise through wined3d (OpenGL). DXVK's `d3d9.dll` is copied into the Wine prefix at each start; `BLACKTHORN_DXVK=0` keeps wined3d.
 
 The published repository carries both architectures, so the install commands above pick the right one.
