@@ -8,8 +8,8 @@ Usage: flatpak run com.blackthorn.daoc.Launcher [OPTIONS]
   --no-hide        Keep the launcher visible while the game runs.
 EOF
   [ "$(uname -m)" = aarch64 ] && cat <<'EOF'
-  --box64-safe     Run the game with Box64's default translation: slower,
-                   use it if the game hangs or freezes.
+  --box64-fast     Faster Box64 translation for the game; it can hang the
+                   game while it loads or freeze its 3D view.
 EOF
   cat <<'EOF'
   --version        Print the launcher version, the Flatpak release and its
@@ -28,8 +28,8 @@ Environment (set with flatpak override --user --env=NAME=VALUE):
   WINEPREFIX                 Wine prefix, if none is set in the settings.
 EOF
   [ "$(uname -m)" = aarch64 ] && cat <<'EOF'
-  BLACKTHORN_BOX64_SAFE=1    Same as --box64-safe.
-  BOX64_*                    Box64 settings; they take precedence over the defaults.
+  BLACKTHORN_BOX64_FAST=1    Same as --box64-fast.
+  BOX64_*                    Box64 settings; they take precedence over --box64-fast.
   HODLL=DLL                  32-bit x86 backend: wowbox64.dll (Box64, default)
                              or libwow64fex.dll (FEX).
   BLACKTHORN_GAME_CPUS=LIST  CPUs for the game (taskset list, or "all");
@@ -96,25 +96,27 @@ fi
 # e.g. 0.65 when the desktop scale makes it larger than the screen.  The game
 # and the in-game UI are not affected.  BLACKTHORN_SCALE sets a default.
 scale=${BLACKTHORN_SCALE-}
-box64_safe=${BLACKTHORN_BOX64_SAFE-}
+box64_fast=${BLACKTHORN_BOX64_FAST-}
 n=$#
 while [ "$n" -gt 0 ]; do
   arg=$1; shift; n=$((n - 1))
   case $arg in
     --scale=*) scale=${arg#--scale=} ;;
     --scale) if [ "$n" -gt 0 ]; then scale=$1; shift; n=$((n - 1)); fi ;;
-    --box64-safe) box64_safe=1 ;;
+    --box64-fast) box64_fast=1 ;;
+    --box64-safe) ;;  # the default now; accepted for old launchers
     *) set -- "$@" "$arg" ;;
   esac
 done
 [ -n "$scale" ] && set -- --force-device-scale-factor="$scale" "$@"
 
-# aarch64: faster Box64 translation for the game.  On a Pro¹x (Snapdragon 662),
-# standing still in the world: 19.3 fps median with these, 12.7 without.  Both
-# can hang the game while it loads or freeze its 3D view (seen in 3 of 6
-# tries); --box64-safe turns them off.  BOX64_DYNAREC_WAIT=0 is left out: the
-# game never drew a frame with it ("Ask to run at NULL").
-if [ "$(uname -m)" = aarch64 ] && [ "${box64_safe:-0}" = 0 ]; then
+# aarch64, --box64-fast: faster Box64 translation for the game.  On a Pro¹x
+# (Snapdragon 662), standing still in the world: 19.3 fps median with these,
+# 12.7 without.  Both can hang the game while it loads or freeze its 3D view
+# (seen in 3 of 6 tries), and each alone was no faster than neither, so they
+# are off unless asked for.  BOX64_DYNAREC_WAIT=0 is left out: the game never
+# drew a frame with it ("Ask to run at NULL").
+if [ "$(uname -m)" = aarch64 ] && [ "${box64_fast:-0}" = 1 ]; then
   export BOX64_DYNAREC_BIGBLOCK="${BOX64_DYNAREC_BIGBLOCK:-2}"
   export BOX64_DYNAREC_CALLRET="${BOX64_DYNAREC_CALLRET:-1}"
 fi

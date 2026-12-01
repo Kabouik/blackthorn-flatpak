@@ -54,8 +54,8 @@ flatpak run com.blackthorn.daoc.Launcher [OPTIONS]
   --scale FACTOR   Scale the launcher window alone (e.g. 0.65); the game and
                    the in-game UI keep their size.
   --no-hide        Keep the launcher visible while the game runs.
-  --box64-safe     (aarch64) Run the game with Box64's default translation:
-                   slower, use it if the game hangs or freezes.
+  --box64-fast     (aarch64) Faster Box64 translation for the game; it can
+                   hang the game while it loads or freeze its 3D view.
   --version        Print the launcher version, the Flatpak release and its
                    commit, the in-game UI runtime and its registry version,
                    the Wine build and, on aarch64, the x86 backend.
@@ -73,8 +73,8 @@ Environment (set with flatpak override --user --env=NAME=VALUE):
 
 aarch64 only:
 
-  BLACKTHORN_BOX64_SAFE=1    Same as --box64-safe.
-  BOX64_*                    Box64 settings; they take precedence over the defaults
+  BLACKTHORN_BOX64_FAST=1    Same as --box64-fast.
+  BOX64_*                    Box64 settings; they take precedence over --box64-fast
                              (BOX64_DYNAREC_BIGBLOCK=2, BOX64_DYNAREC_CALLRET=1).
   HODLL=DLL                  32-bit x86 backend: wowbox64.dll (Box64, default)
                              or libwow64fex.dll (FEX).
