@@ -109,6 +109,11 @@ modules:
       - install -d /app/lib/i386-linux-gnu/GL
       # Convenience wrapper so users can run: flatpak run --command=winecfg ...
       - install -Dm755 winecfg.sh /app/bin/winecfg
+      # For --version, from the archive's name.
+      - |
+        v=$(ls wine-*-amd64-wow64.tar.xz | sed 's/^wine-//; s/-amd64-wow64.tar.xz$//')
+        install -d /app/share/blackthorn
+        printf 'Wine %s (Kron4ek build, WoW64)\n' "$v" > /app/share/blackthorn/wine-version
     sources:
       - type: file
         url: https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz
@@ -169,6 +174,12 @@ modules:
       - test -f /app/wine/lib/wine/aarch64-windows/wowbox64.dll
       - test -f /app/wine/lib/wine/aarch64-windows/libwow64fex.dll
       - test -f /app/wine/lib/wine/aarch64-windows/libarm64ecfex.dll
+      # For --version, from the archive's name.
+      - |
+        v=$(ls hangover_*_arm64.tar | sed 's/^hangover_//; s/_.*//')
+        install -d /app/share/blackthorn
+        printf 'Wine %s (Hangover: AArch64 Wine, 32-bit x86 through Box64 or FEX)\n' "$v" \
+          > /app/share/blackthorn/wine-version
       # The game on the fastest cores of a big.LITTLE device (aarch64/wine.sh).
       - mv /app/wine/bin/wine /app/wine/bin/wine.hangover
       - install -Dm755 wine.sh /app/wine/bin/wine
@@ -333,6 +344,13 @@ modules:
           printf 'Blackthorn Launcher %s\nFlatpak: local build\n' \
             "$(node -e "process.stdout.write(require('./package.json').version)")" > flatpak/version
         fi
+        # The in-game UI runtime bundled above, and Wine.
+        node -e "
+          const m = require('./build/cef-runtime/manifest.json');
+          process.stdout.write('In-game UI (CEF) runtime ' + m.version + ' (' + m.architecture +
+            ', protocol ' + m.protocolVersion + ', registry ' + m.registryVersion + ')\\n');
+        " >> flatpak/version
+        cat /app/share/blackthorn/wine-version >> flatpak/version
         install -Dm644 flatpak/version /app/share/blackthorn/version
       - install -Dm644 build/icons/icon.png
           /app/share/icons/hicolor/512x512/apps/com.blackthorn.daoc.Launcher.png

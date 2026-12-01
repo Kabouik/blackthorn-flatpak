@@ -12,7 +12,9 @@ EOF
                    use it if the game hangs or freezes.
 EOF
   cat <<'EOF'
-  --version        Print the launcher version, the Flatpak release and its commit.
+  --version        Print the launcher version, the Flatpak release and its
+                   commit, the in-game UI runtime and its registry version,
+                   and the Wine build.
   --help           Print this help.
 
 Other Chromium switches are passed to the launcher as given.
@@ -39,7 +41,11 @@ EOF
 
 for arg; do
   case $arg in
-    --version) cat /app/share/blackthorn/version; exit 0 ;;
+    --version)
+      cat /app/share/blackthorn/version
+      # The 32-bit x86 backend this run would use (see HODLL below).
+      [ "$(uname -m)" != aarch64 ] || echo "x86 backend: ${HODLL:-wowbox64.dll}"
+      exit 0 ;;
     --help) usage; exit 0 ;;
   esac
 done

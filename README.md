@@ -54,7 +54,9 @@ flatpak run com.blackthorn.daoc.Launcher [OPTIONS]
   --no-hide        Keep the launcher visible while the game runs.
   --box64-safe     (aarch64) Run the game with Box64's default translation:
                    slower, use it if the game hangs or freezes.
-  --version        Print the launcher version, the Flatpak release and its commit.
+  --version        Print the launcher version, the Flatpak release and its
+                   commit, the in-game UI runtime and its registry version,
+                   the Wine build and, on aarch64, the x86 backend.
   --help           Print this help.
 
 Other Chromium switches are passed to the launcher as given.
