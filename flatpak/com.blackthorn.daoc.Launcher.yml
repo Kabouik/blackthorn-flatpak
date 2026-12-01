@@ -279,7 +279,8 @@ modules:
 
       # Patch electron-builder.yml in the sandbox (real project file unchanged):
       #   electronDist — use the pre-downloaded zip so @electron/get is bypassed
-      #                  entirely (avoids mandatory SHASUMS256.txt network fetch).
+      #                  entirely (avoids mandatory SHASUMS256.txt network fetch);
+      #                  its version is the one package-lock.json pins.
       #   linux.target  — restrict to "dir" only so AppImage/deb/rpm targets are
       #                   not attempted (they would need to download tools from GitHub).
       #   The Electron arch follows the build host (node runs natively): x64 on x86_64, arm64 on
@@ -290,8 +291,9 @@ modules:
         const fs = require('fs');
         const yaml = require('js-yaml');
         const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+        const electron = require('./package-lock.json').packages['node_modules/electron'].version;
         const cfg = yaml.load(fs.readFileSync('electron-builder.yml', 'utf8'));
-        cfg.electronDist = 'flatpak-node/cache/electron/electron-v22.3.27-linux-' + arch + '.zip';
+        cfg.electronDist = 'flatpak-node/cache/electron/electron-v' + electron + '-linux-' + arch + '.zip';
         cfg.linux = Object.assign({}, cfg.linux, { target: [{ target: 'dir', arch: [arch] }] });
         fs.writeFileSync('electron-builder.yml', yaml.dump(cfg));
         "
