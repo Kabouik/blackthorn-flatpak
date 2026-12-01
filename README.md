@@ -13,8 +13,10 @@ Community Flatpak packaging for the [Blackthorn DAOC](https://blackthorn-daoc.co
 
 ## What is bundled
 
-- **Wine** — [Kron4ek](https://github.com/Kron4ek/Wine-Builds) WoW64 stable 11.0 so wine does not vary among users
-- **CEF runtime** — bundled so the in-game BTUI works without a network fetch on first run
+- **Wine** — so Wine does not vary among users:
+  - x86_64: [Kron4ek](https://github.com/Kron4ek/Wine-Builds) WoW64 stable 11.0
+  - aarch64: [Hangover](https://github.com/AndreRH/hangover) 11.16, an ARM64 Wine running the 32-bit x86 game through Box64 (default) or FEX ([details](#aarch64-arm64-build))
+- **CEF runtime** — bundled so the in-game BTUI works without a network fetch on first run (on aarch64, built from upstream's sources for arm64)
 
 ## Install
 
