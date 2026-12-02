@@ -341,12 +341,17 @@ jobs:
           bundle: ${{ env.BUNDLE }}
           manifest-path: upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
           cache-key: flatpak-builder-${{ needs.release.outputs.upstream_tag }}
+          # One bundle per build: with a repository URL, the step below makes
+          # it (with the URL, for flatpak update); bundling also here doubled
+          # the job (7.5 min on x86_64, 16 on aarch64, measured 2026-12-02).
+          # The bundle is uploaded below, not by the action.
+          build-bundle: ${{ vars.FLATPAK_REPO_URL == '' }}
+          upload-artifact: false
 
       - name: Inspect the aarch64 build
         if: matrix.arch == 'aarch64'
         run: |
           REF=app/com.blackthorn.daoc.Launcher/aarch64/master
-          ls -la *.flatpak
           df -h /
           echo "== Hangover"; ostree --repo=repo ls "$REF" /files/wine/bin
           ostree --repo=repo ls "$REF" /files/wine/lib/wine/aarch64-windows | grep -E 'wowbox64|wow64fex|arm64ecfex'
