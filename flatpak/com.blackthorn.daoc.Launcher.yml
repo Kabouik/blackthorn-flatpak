@@ -301,6 +301,11 @@ modules:
       - |
         [ "$(uname -m)" != aarch64 ] || sh flatpak/aarch64/patch-launcher.sh
 
+      # Native surface writer for the Electron in-game renderer
+      # (build/surface-writer/out), in launchers that have one.
+      - |
+        [ ! -f scripts/build-surface-writer.mjs ] || npm run surface-writer:build
+
       # Build TypeScript frontend (Vite), type-check the Electron host, then
       # compile and bundle the Electron main/preload processes with esbuild
       - npm run electron:build

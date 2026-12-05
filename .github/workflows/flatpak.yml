@@ -114,27 +114,54 @@ jobs:
           echo "upstream_tag=$UPSTREAM_TAG" >> "$GITHUB_OUTPUT"
           echo "our_tag=$OUR_TAG" >> "$GITHUB_OUTPUT"
 
+  # Test builds of an upstream commit that packages the Wine game-launch
+  # helper and stats panel (build/native-game-tools, Win32 MSVC builds, as
+  # upstream's launcher-native-game-tools.yml does).
+  native-game-tools:
+    name: Build native game tools (Win32)
+    needs: release
+    if: needs.release.outputs.skip != 'true' && github.ref != 'refs/heads/main'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: daoc-blackthorn/blackthorn
+          ref: ${{ needs.release.outputs.upstream_tag }}
+          token: ${{ secrets.LAUNCHER_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node apps/launcher/scripts/build-native-game-tools.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-native-game-tools
+          path: apps/launcher/build/native-game-tools/*
+          if-no-files-found: error
+
   build:
     name: Build Flatpak (${{ matrix.arch }})
-    needs: release
-    if: needs.release.outputs.skip != 'true'
+    needs: [release, native-game-tools]
+    if: >-
+      !cancelled() && needs.release.result == 'success' &&
+      needs.release.outputs.skip != 'true' &&
+      needs.native-game-tools.result != 'failure'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            label: x64
-            runner: ubuntu-22.04
-          - arch: aarch64
-            label: arm64
-            runner: ubuntu-24.04-arm
+        # Test builds (other branches) are x86_64 only.
+        include: ${{ fromJSON(github.ref == 'refs/heads/main'
+          && '[{"arch":"x86_64","label":"x64","runner":"ubuntu-22.04"},{"arch":"aarch64","label":"arm64","runner":"ubuntu-24.04-arm"}]'
+          || '[{"arch":"x86_64","label":"x64","runner":"ubuntu-22.04"}]') }}
     runs-on: ${{ matrix.runner }}
     # aarch64 also builds the CEF host and unpacks Hangover.
     timeout-minutes: ${{ matrix.arch == 'aarch64' && 180 || 60 }}
     env:
       UPSTREAM_TAG: ${{ needs.release.outputs.upstream_tag }}
       OUR_TAG: ${{ needs.release.outputs.our_tag }}
-      BUNDLE: Blackthorn-Launcher-${{ needs.release.outputs.our_tag }}-linux-${{ matrix.label }}.flatpak
+      BUNDLE: Blackthorn-Launcher-${{ needs.release.outputs.our_tag }}-linux-${{ matrix.label }}${{ github.ref != 'refs/heads/main' && '-pr-test' || '' }}.flatpak
+      # Builds from other branches are test builds: their own app id and menu
+      # entry, so they install next to the published app instead of over it.
+      APP_ID: ${{ github.ref == 'refs/heads/main' && 'com.blackthorn.daoc.Launcher' || 'com.blackthorn.daoc.Launcher.PRTest' }}
     steps:
       - name: Check out packaging repo
         uses: actions/checkout@v4
@@ -153,6 +180,26 @@ jobs:
         run: |
           rm -rf upstream/apps/launcher/flatpak
           cp -r flatpak upstream/apps/launcher/flatpak
+
+      - name: Native game tools for the test build
+        if: github.ref != 'refs/heads/main'
+        uses: actions/download-artifact@v4
+        with:
+          name: launcher-native-game-tools
+          path: upstream/apps/launcher/build/native-game-tools
+
+      - name: Test build identity
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cd upstream/apps/launcher/flatpak
+          ID=com.blackthorn.daoc.Launcher
+          # The files keep their names; the app id, installed names and menu
+          # entry change.
+          sed -i "s|^app-id: $ID\$|app-id: $APP_ID|; s|\(/app/share/[^ ]*/\)$ID\.|\1$APP_ID.|" $ID.yml
+          sed -i "s|^Icon=$ID\$|Icon=$APP_ID|; s|^Name=.*|Name=Blackthorn Launcher (PR test)|" $ID.desktop
+          sed -i "s|<id>$ID</id>|<id>$APP_ID</id>|; s|>$ID.desktop<|>$APP_ID.desktop<|; s|<name>[^<]*</name>|<name>Blackthorn Launcher (PR test)</name>|" $ID.metainfo.xml
+          grep -n "app-id\|/app/share/.*$APP_ID" $ID.yml
+          cat $ID.desktop
 
       - name: Resolve CEF runtime version from CDN and patch manifest
         env:
@@ -351,7 +398,7 @@ jobs:
       - name: Inspect the aarch64 build
         if: matrix.arch == 'aarch64'
         run: |
-          REF=app/com.blackthorn.daoc.Launcher/aarch64/master
+          REF=app/$APP_ID/aarch64/master
           df -h /
           echo "== Hangover"; ostree --repo=repo ls "$REF" /files/wine/bin
           ostree --repo=repo ls "$REF" /files/wine/lib/wine/aarch64-windows | grep -E 'wowbox64|wow64fex|arm64ecfex'
@@ -375,7 +422,7 @@ jobs:
         run: |
           flatpak build-bundle --arch=${{ matrix.arch }} \
             --repo-url="${{ vars.FLATPAK_REPO_URL }}/repo/" \
-            repo "$BUNDLE" com.blackthorn.daoc.Launcher
+            repo "$BUNDLE" "$APP_ID"
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
