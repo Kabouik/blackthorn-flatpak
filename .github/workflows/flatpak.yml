@@ -146,6 +146,21 @@ jobs:
           ref: ${{ needs.release.outputs.upstream_tag }}
           token: ${{ secrets.LAUNCHER_TOKEN }}
           path: upstream
+          # Test builds merge other PRs, which needs the history.
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
+
+      # Test build: upstream PRs #1654 and #1655 (heads pinned) merged onto
+      # the tag input (PR #1656's head, f2956d3c1), with git, unchanged.
+      - name: Merge upstream PRs for the test build
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cd upstream
+          git config user.name ci
+          git config user.email ci@localhost
+          git fetch -q origin pull/1654/head pull/1655/head
+          git merge --no-edit d3274ecf15a706c76efc42c99fe047c983909cf9
+          git merge --no-edit f7cd8622044be94d89b38f346152869f2f24723b
+          git log --oneline -8
 
       # Upstream carries its own copy of this directory; replace it rather than
       # copying into it, so the build uses this repo's manifest.
