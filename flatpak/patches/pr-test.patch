@@ -1,5 +1,5 @@
 diff --git a/apps/launcher/electron/main.ts b/apps/launcher/electron/main.ts
-index 83e9a99ee..44a8d4774 100644
+index 83e9a99ee..9465be90f 100644
 --- a/apps/launcher/electron/main.ts
 +++ b/apps/launcher/electron/main.ts
 @@ -1331,6 +1331,38 @@ async function registerServiceCommands(): Promise<void> {
@@ -41,13 +41,42 @@ index 83e9a99ee..44a8d4774 100644
    registerCommand("copy_ini_settings", (args) => {
      const source = args.source as {
        kind?: unknown;
+@@ -1350,7 +1382,7 @@ async function registerServiceCommands(): Promise<void> {
+       Array.isArray(value)
+         ? value.filter((s): s is string => typeof s === "string")
+         : [];
+-    return handlers.copyIniSettings({
++    const copied = handlers.copyIniSettings({
+       source:
+         source.kind === "history"
+           ? {
+@@ -1364,6 +1396,13 @@ async function registerServiceCommands(): Promise<void> {
+       liveCharacter:
+         typeof args.liveCharacter === "string" ? args.liveCharacter : undefined,
+     });
++    // Copied quickbars are filled for the character's level by the launcher
++    // window, wherever the copy was made (useQuickbarDownlevel).
++    void copied.then(
++      () => sendRuntimeEvent("quickbar-reference-changed", null, "launcher"),
++      () => {},
++    );
++    return copied;
+   });
+   registerCommand("undo_ini_copy", (args) =>
+     handlers.undoIniCopy(
 diff --git a/apps/launcher/node-src/integration.ts b/apps/launcher/node-src/integration.ts
-index 8e88a25fa..5407663f6 100644
+index 8e88a25fa..69654476e 100644
 --- a/apps/launcher/node-src/integration.ts
 +++ b/apps/launcher/node-src/integration.ts
-@@ -15,6 +15,16 @@ import path from "node:path";
+@@ -13,8 +13,21 @@ import { watch } from "node:fs";
+ import { readFile } from "node:fs/promises";
+ import path from "node:path";
  import { ClientMapImages } from "./services/client-map-images.ts";
- import { ClientIconImages } from "./services/client-icon-images.ts";
+-import { ClientIconImages } from "./services/client-icon-images.ts";
++import {
++  ClientIconImages,
++  usesCustomSkin,
++} from "./services/client-icon-images.ts";
  import { LegacyIconImages } from "./services/legacy-icon-images.ts";
 +import {
 +  QUICKBAR_SECTIONS,
@@ -62,7 +91,28 @@ index 8e88a25fa..5407663f6 100644
  import {
    cefWindowCommandForRoute,
    ConfigStore,
-@@ -863,6 +873,28 @@ export function createLauncherServiceHandlers(
+@@ -391,7 +404,19 @@ export function createLauncherServiceHandlers(
+     },
+     getClientIconSheets: async (version: "old" | "new") => {
+       const config = await context.config.load();
+-      return clientIconImages.load(config.gamePath, version);
++      const userDat = path.join(
++        resolveSpecSwapDirectory({
++          platform: context.platform,
++          environment: context.environment,
++          winePrefix: config.uiOptions.linuxWinePrefix,
++        }),
++        "user.dat",
++      );
++      return clientIconImages.load(
++        config.gamePath,
++        version,
++        await usesCustomSkin(userDat),
++      );
+     },
+     getGameLegacyIcons: async () => {
+       const config = await context.config.load();
+@@ -863,6 +888,28 @@ export function createLauncherServiceHandlers(
            waitsForLogout = [...guarded.keys()];
          }
        }
@@ -91,7 +141,7 @@ index 8e88a25fa..5407663f6 100644
        options.logger?.info("[INI copy] copy finished", {
          backupId: result.backupId,
          copied: result.copied.map((entry) => entry.name),
-@@ -878,6 +910,77 @@ export function createLauncherServiceHandlers(
+@@ -878,6 +925,77 @@ export function createLauncherServiceHandlers(
          sourceFromLastLogout: liveIsSource && !liveSaved,
        };
      },
@@ -169,6 +219,129 @@ index 8e88a25fa..5407663f6 100644
      /** Starts the settings history and shared settings watcher, once. */
      startIniSettingsWatcher: async () => {
        if (iniWatcher) return;
+diff --git a/apps/launcher/node-src/services/client-icon-images.test.ts b/apps/launcher/node-src/services/client-icon-images.test.ts
+index c4fdbd141..5125630ac 100644
+--- a/apps/launcher/node-src/services/client-icon-images.test.ts
++++ b/apps/launcher/node-src/services/client-icon-images.test.ts
+@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+ import os from "node:os";
+ import path from "node:path";
+ import test from "node:test";
+-import { ClientIconImages } from "./client-icon-images.ts";
++import { ClientIconImages, usesCustomSkin } from "./client-icon-images.ts";
+ 
+ test("loads Classic and New icon sheets from the installed client", async () => {
+   const gamePath = await mkdtemp(path.join(os.tmpdir(), "bt-client-icons-"));
+@@ -32,3 +32,34 @@ test("loads Classic and New icon sheets from the installed client", async () =>
+     await rm(gamePath, { recursive: true, force: true });
+   }
+ });
++
++test("takes the custom UI's sheets with the custom skin", async () => {
++  const gamePath = await mkdtemp(path.join(os.tmpdir(), "bt-client-icons-"));
++  try {
++    await mkdir(path.join(gamePath, "icons", "classic"), { recursive: true });
++    await mkdir(path.join(gamePath, "ui", "custom"), { recursive: true });
++    await writeFile(path.join(gamePath, "icons", "spl_0.bmp"), "stock");
++    await writeFile(path.join(gamePath, "icons", "spl_100.bmp"), "stock");
++    await writeFile(path.join(gamePath, "ui", "custom", "SPL_0.bmp"), "custom");
++    await writeFile(path.join(gamePath, "ui", "custom", "buttons.bmp"), "ui");
++    for (const file of ["itm1_b.bmp", "itm3_b.bmp", "itm4_b.bmp"])
++      await writeFile(path.join(gamePath, "icons", "classic", file), file);
++    const userDat = path.join(gamePath, "user.dat");
++    await writeFile(userDat, "[main]\r\nitem1=3\r\n[interface]\r\nitem1=8\r\n");
++    assert.equal(await usesCustomSkin(userDat), true);
++    const sheets = await new ClientIconImages().load(gamePath, "new", true);
++    const data = (text: string) =>
++      `data:image/bmp;base64,${Buffer.from(text).toString("base64")}`;
++    assert.equal(sheets?.["spl_0.bmp"], data("custom"));
++    assert.equal(sheets?.["spl_100.bmp"], data("stock"));
++    assert.equal(sheets?.["buttons.bmp"], undefined);
++    await writeFile(userDat, "[interface]\r\nitem1=0\r\n");
++    assert.equal(await usesCustomSkin(userDat), false);
++    assert.equal(
++      (await new ClientIconImages().load(gamePath, "new", false))?.["spl_0.bmp"],
++      data("stock"),
++    );
++  } finally {
++    await rm(gamePath, { recursive: true, force: true });
++  }
++});
+diff --git a/apps/launcher/node-src/services/client-icon-images.ts b/apps/launcher/node-src/services/client-icon-images.ts
+index ae3fe38c4..a4b86849a 100644
+--- a/apps/launcher/node-src/services/client-icon-images.ts
++++ b/apps/launcher/node-src/services/client-icon-images.ts
+@@ -1,11 +1,49 @@
+ import { readFile, readdir } from "node:fs/promises";
+ import path from "node:path";
+ 
++/** The game's skin setting (`[interface] item1` in user.dat): 8 is Custom. */
++const CUSTOM_SKIN = "8";
++
++/** Whether the client draws its UI, icon sheets included, from ui/custom. */
++export async function usesCustomSkin(userDatPath: string): Promise<boolean> {
++  const text = await readFile(userDatPath, "latin1").catch(() => "");
++  let inInterface = false;
++  for (const line of text.split(/\r?\n/u)) {
++    const section = /^\s*\[([^\]]+)\]/u.exec(line);
++    if (section) {
++      inInterface = section[1].trim().toLowerCase() === "interface";
++      continue;
++    }
++    const value = /^\s*item1\s*=\s*(\S+)/iu.exec(line);
++    if (inInterface && value) return value[1] === CUSTOM_SKIN;
++  }
++  return false;
++}
++
++/** A child directory matched case-insensitively, as Windows would. */
++async function childDirectory(
++  parent: string,
++  name: string,
++): Promise<string | null> {
++  const entries = await readdir(parent, { withFileTypes: true }).catch(
++    () => [],
++  );
++  const match = entries.find(
++    (entry) => entry.isDirectory() && entry.name.toLowerCase() === name,
++  );
++  return match ? path.join(parent, match.name) : null;
++}
++
+ /** Image sheets from the installed client, keyed by case-insensitive BMP name. */
+ export class ClientIconImages {
++  /**
++   * With the custom skin, the client takes each sheet from ui/custom when the
++   * custom UI has one, so BTUI does too; the others stay the stock ones.
++   */
+   async load(
+     gamePath: string,
+     version: "old" | "new",
++    customSkin = false,
+   ): Promise<Record<string, string> | null> {
+     if (!gamePath.trim()) return null;
+ 
+@@ -35,6 +73,20 @@ export class ClientIconImages {
+         sheets[file] = `data:image/bmp;base64,${data.toString("base64")}`;
+       }
+     }
++    const ui = customSkin ? await childDirectory(gamePath, "ui") : null;
++    const custom = ui ? await childDirectory(ui, "custom") : null;
++    if (custom) {
++      const files = await readdir(custom).catch(() => [] as string[]);
++      await Promise.all(
++        files
++          .filter((file) => sheets[file.toLowerCase()] !== undefined)
++          .map(async (file) => {
++            const data = await readFile(path.join(custom, file));
++            sheets[file.toLowerCase()] =
++              `data:image/bmp;base64,${data.toString("base64")}`;
++          }),
++      );
++    }
+     return sheets;
+   }
+ }
 diff --git a/apps/launcher/node-src/services/quickbar-downlevel.test.ts b/apps/launcher/node-src/services/quickbar-downlevel.test.ts
 new file mode 100644
 index 000000000..af213a86b
@@ -740,17 +913,14 @@ index 35f84d741..afda36f0a 100644
      //console.log("requestfocuschange  document.activeElement " + document.activeElement?.tagName ,  document.activeElement);
 diff --git a/apps/launcher/src/hooks/useQuickbarDownlevel.ts b/apps/launcher/src/hooks/useQuickbarDownlevel.ts
 new file mode 100644
-index 000000000..b309ef581
+index 000000000..727176db2
 --- /dev/null
 +++ b/apps/launcher/src/hooks/useQuickbarDownlevel.ts
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,104 @@
 +import { useEffect } from "react";
 +import { usePlayerInfo } from "../btui/components/PlayerInfoProvider";
 +import { httpGet, isCompanionWindow, isTauri } from "../http/http";
-+import { invoke } from "../runtime";
-+
-+/** Sent after quickbars are copied, so their reference is applied at once. */
-+export const QUICKBAR_REFERENCE_CHANGED = "bt-quickbar-reference-changed";
++import { invoke, listen } from "../runtime";
 +
 +const CHECK_INTERVAL_MS = 60_000;
 +
@@ -837,34 +1007,17 @@ index 000000000..b309ef581
 +    const run = () => void fill(character, classId);
 +    run();
 +    const timer = window.setInterval(run, CHECK_INTERVAL_MS);
-+    window.addEventListener(QUICKBAR_REFERENCE_CHANGED, run);
++    // Sent by the main process after quickbars are copied.
++    let stopped = false;
++    let unlisten: (() => void) | undefined;
++    void listen("quickbar-reference-changed", run).then((stop) => {
++      if (stopped) stop();
++      else unlisten = stop;
++    });
 +    return () => {
++      stopped = true;
 +      window.clearInterval(timer);
-+      window.removeEventListener(QUICKBAR_REFERENCE_CHANGED, run);
++      unlisten?.();
 +    };
 +  }, [character, classId, level]);
 +}
-diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
-index d8a033398..295349a4d 100644
---- a/apps/launcher/src/settings/iniCopyPanel.tsx
-+++ b/apps/launcher/src/settings/iniCopyPanel.tsx
-@@ -11,6 +11,7 @@ import {
-   SettingsTextInput,
-   SettingsToggleGrid,
- } from "./skin";
-+import { QUICKBAR_REFERENCE_CHANGED } from "../hooks/useQuickbarDownlevel";
- 
- /**
-  * Character settings: everything a player does with their characters' INIs.
-@@ -451,7 +452,10 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
-         liveCharacter: liveCharacter || undefined,
-       });
-       setLines(describeCopyResult(result, sourceLabel));
--      if (result.copied.length > 0) setTargets([]);
-+      if (result.copied.length > 0) {
-+        setTargets([]);
-+        window.dispatchEvent(new Event(QUICKBAR_REFERENCE_CHANGED));
-+      }
-       await refresh();
-     });
- 
