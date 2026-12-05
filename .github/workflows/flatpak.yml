@@ -173,6 +173,37 @@ jobs:
           ref: ${{ needs.release.outputs.upstream_tag }}
           token: ${{ secrets.LAUNCHER_TOKEN }}
           path: upstream
+          # Test builds merge other PRs, which needs the history.
+          fetch-depth: ${{ github.ref != 'refs/heads/main' && 0 || 1 }}
+
+      # Test build: upstream PRs #1654 and #1655 (heads pinned) merged onto
+      # the tag input (PR #1653's head, 21928deb2), with git, unchanged.
+      # The one conflict: #1653 drops the cefWindowCommandForRoute import,
+      # #1655 adds its quickbar imports just above it; the resolution keeps
+      # both, i.e. #1655's side without that line.
+      - name: Merge upstream PRs for the test build
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cd upstream
+          git config user.name ci
+          git config user.email ci@localhost
+          git fetch -q origin pull/1654/head pull/1655/head
+          git merge --no-edit d3274ecf15a706c76efc42c99fe047c983909cf9
+          if ! git merge --no-edit 11489e330acba09e4f3936a85d94f50448497794; then
+            f=apps/launcher/node-src/integration.ts
+            [ "$(git diff --name-only --diff-filter=U)" = "$f" ]
+            python3 - "$f" <<'EOF'
+          import re, sys
+          p = sys.argv[1]
+          s = open(p).read()
+          s, n = re.subn(r'<<<<<<< HEAD\n=======\n(.*?)  cefWindowCommandForRoute,\n>>>>>>> [^\n]*\n', r'\1', s, flags=re.S)
+          assert n == 1 and '<<<<<<<' not in s and '>>>>>>>' not in s
+          open(p, 'w').write(s)
+          EOF
+            git add "$f"
+            git commit --no-edit
+          fi
+          git log --oneline -8
 
       # Upstream carries its own copy of this directory; replace it rather than
       # copying into it, so the build uses this repo's manifest.
