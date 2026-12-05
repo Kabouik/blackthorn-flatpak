@@ -1,0 +1,870 @@
+diff --git a/apps/launcher/electron/main.ts b/apps/launcher/electron/main.ts
+index 83e9a99ee..44a8d4774 100644
+--- a/apps/launcher/electron/main.ts
++++ b/apps/launcher/electron/main.ts
+@@ -1331,6 +1331,38 @@ async function registerServiceCommands(): Promise<void> {
+       typeof args.liveCharacter === "string" ? args.liveCharacter : undefined,
+     ),
+   );
++  registerCommand("get_quickbar_reference", (args) =>
++    handlers.getQuickbarReference(String(args.character ?? "")),
++  );
++  registerCommand("apply_quickbar_downlevel", (args) => {
++    const list = (value: unknown) =>
++      Array.isArray(value)
++        ? value.filter(
++            (entry): entry is { name: string; level?: number } =>
++              !!entry &&
++              typeof entry === "object" &&
++              typeof (entry as { name?: unknown }).name === "string",
++          )
++        : [];
++    const available = (args.available ?? {}) as Record<string, unknown>;
++    return handlers.applyQuickbarDownlevel({
++      character: String(args.character ?? ""),
++      available: {
++        spells: list(available.spells).map((spell) => ({
++          name: spell.name,
++          level: Number(spell.level) || 0,
++        })),
++        abilities: list(available.abilities),
++        styles: list(available.styles),
++      },
++      planner:
++        args.planner && typeof args.planner === "object"
++          ? (args.planner as Parameters<
++              typeof handlers.applyQuickbarDownlevel
++            >[0]["planner"])
++          : {},
++    });
++  });
+   registerCommand("copy_ini_settings", (args) => {
+     const source = args.source as {
+       kind?: unknown;
+diff --git a/apps/launcher/node-src/integration.ts b/apps/launcher/node-src/integration.ts
+index 8e88a25fa..5407663f6 100644
+--- a/apps/launcher/node-src/integration.ts
++++ b/apps/launcher/node-src/integration.ts
+@@ -15,6 +15,16 @@ import path from "node:path";
+ import { ClientMapImages } from "./services/client-map-images.ts";
+ import { ClientIconImages } from "./services/client-icon-images.ts";
+ import { LegacyIconImages } from "./services/legacy-icon-images.ts";
++import {
++  QUICKBAR_SECTIONS,
++  applyQuickbarReference,
++  loadQuickbarReference,
++  quickbarReferenceFromIni,
++  resolveQuickbarReferenceDirectory,
++  saveQuickbarReference,
++  type CharPlannerClass,
++  type QuickbarAvailable,
++} from "./services/quickbar-downlevel.ts";
+ import {
+   cefWindowCommandForRoute,
+   ConfigStore,
+@@ -863,6 +873,28 @@ export function createLauncherServiceHandlers(
+           waitsForLogout = [...guarded.keys()];
+         }
+       }
++      // Copied quickbars become the character's reference bars, filled in for
++      // its level from now on (quickbar-downlevel.ts).
++      const quickbarSections = request.sections.filter((name) =>
++        QUICKBAR_SECTIONS.some(
++          (section) => section.toLowerCase() === name.toLowerCase(),
++        ),
++      );
++      if (quickbarSections.length > 0 && result.copied.length > 0) {
++        const { sections } = await readCopySections({
++          iniDirectory,
++          snapshotDirectory,
++          historyDirectory: resolveIniHistoryDirectory(context.config.file),
++          source: request.source,
++          sections: quickbarSections,
++        });
++        const text = [...sections.values()].join("\n");
++        for (const entry of result.copied)
++          await saveQuickbarReference(
++            resolveQuickbarReferenceDirectory(context.config.file),
++            quickbarReferenceFromIni(entry.name, text),
++          );
++      }
+       options.logger?.info("[INI copy] copy finished", {
+         backupId: result.backupId,
+         copied: result.copied.map((entry) => entry.name),
+@@ -878,6 +910,77 @@ export function createLauncherServiceHandlers(
+         sourceFromLastLogout: liveIsSource && !liveSaved,
+       };
+     },
++    getQuickbarReference: async (character: string) => {
++      const reference = await loadQuickbarReference(
++        resolveQuickbarReferenceDirectory(context.config.file),
++        character,
++      );
++      return reference
++        ? {
++            updatedAtMs: reference.updatedAtMs,
++            slots: Object.keys(reference.slots).length,
++          }
++        : null;
++    },
++    /**
++     * Fills the logged-in character's reference bars with what it can use now:
++     * the client saves its INI, the managed slots are rewritten, the client
++     * reloads its bars.
++     */
++    applyQuickbarDownlevel: async (request: {
++      character: string;
++      available: QuickbarAvailable;
++      planner: CharPlannerClass;
++    }) => {
++      const live = await liveIniCharacter(request.character);
++      const bridge = options.cefLifecycle?.started
++        ? options.cefLifecycle
++        : undefined;
++      if (!live || !bridge) return { applied: false, reason: "not-in-game" };
++      const directory = resolveQuickbarReferenceDirectory(context.config.file);
++      const reference = await loadQuickbarReference(directory, live);
++      if (!reference) return { applied: false, reason: "no-reference" };
++      const config = await context.config.load();
++      const iniPath = characterIniPath(
++        resolveSpecSwapDirectory({
++          platform: context.platform,
++          environment: context.environment,
++          winePrefix: config.uiOptions.linuxWinePrefix,
++        }),
++        live,
++      );
++      await bridge.requestProfileIni("save", live);
++      const result = applyQuickbarReference(
++        await readFile(iniPath, "utf8"),
++        reference,
++        request.available,
++        request.planner,
++      );
++      if (result.changed) {
++        await atomicWrite(iniPath, result.text);
++        await bridge.requestProfileIni("reload", live);
++      }
++      // Every slot holds its own skill and the client kept it: nothing left.
++      const done = result.waiting.length === 0 && !result.changed;
++      await saveQuickbarReference(
++        directory,
++        done ? { ...result.reference, slots: {} } : result.reference,
++      );
++      options.logger?.info("[Quickbars] filled for the current level", {
++        character: live,
++        changed: result.changed,
++        waiting: result.waiting,
++        released: result.released,
++        done,
++      });
++      return {
++        applied: true,
++        changed: result.changed,
++        waiting: result.waiting,
++        released: result.released,
++        done,
++      };
++    },
+     /** Starts the settings history and shared settings watcher, once. */
+     startIniSettingsWatcher: async () => {
+       if (iniWatcher) return;
+diff --git a/apps/launcher/node-src/services/quickbar-downlevel.test.ts b/apps/launcher/node-src/services/quickbar-downlevel.test.ts
+new file mode 100644
+index 000000000..af213a86b
+--- /dev/null
++++ b/apps/launcher/node-src/services/quickbar-downlevel.test.ts
+@@ -0,0 +1,188 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++import {
++  applyQuickbarReference,
++  quickbarReferenceFromIni,
++  type CharPlannerClass,
++  type QuickbarAvailable,
++} from "./quickbar-downlevel.ts";
++
++const planner: CharPlannerClass = {
++  specs: [
++    {
++      keyName: "Bard Music",
++      groups: [
++        {
++          key: "Amnesia (inst) (aoe)",
++          spells: [
++            { name: "Lesser Lullaby", level: 12 },
++            { name: "Lullaby", level: 22 },
++            { name: "Superior Lullaby", level: 49 },
++          ],
++        },
++      ],
++    },
++    {
++      keyName: "Nurture",
++      groups: [
++        {
++          key: "Base Armor Factor Buff",
++          spells: [
++            { name: "Minor Bark Skin", level: 1 },
++            { name: "Bark Skin", level: 6 },
++            { name: "Superior Skin of the Redwood", level: 40 },
++          ],
++        },
++      ],
++    },
++  ],
++};
++
++const level50 = [
++  "[Panels]",
++  "Version=1",
++  "[Quickbar]",
++  "GroupSize=10",
++  "Hotkey_0=35,5,Lunging Blade,725",
++  "Hotkey_1=10,211,Superior Lullaby,1239",
++  "Hotkey_2=10,106,Superior Skin of the Redwood,14",
++  "Hotkey_3=8,14,Armor of Faith III,4228",
++  "Hotkey_4=10,408,Superior Lullaby / Superior Skin of the Redwood,49",
++  "Hotkey_5=52,7,Macro #7,14",
++  "Hotkey_6=10,300,Chant of Healing,825",
++  "[Quickbar2]",
++  "GroupSize=10",
++  "Hotkey_1=35,2,Taunting Blade,722",
++  "[Chat]",
++  "x=1",
++].join("\r\n");
++
++const level15: QuickbarAvailable = {
++  spells: [
++    { name: "Lesser Lullaby", level: 12 },
++    { name: "Bark Skin", level: 6 },
++    { name: "Minor Bark Skin", level: 1 },
++  ],
++  abilities: [{ name: "Armor of Faith I" }, { name: "Armor of Faith II" }],
++  styles: [{ name: "Taunting Blade" }],
++};
++
++const hotkeys = (text: string, section = "Quickbar") => {
++  const body = text.split(`[${section}]`)[1]?.split(/\r\n\[/u)[0] ?? "";
++  return Object.fromEntries(
++    body
++      .split("\r\n")
++      .filter((line) => line.startsWith("Hotkey_"))
++      .map((line) => line.split("=") as [string, string]),
++  );
++};
++
++test("keeps only the slots whose skill depends on the level", () => {
++  const reference = quickbarReferenceFromIni("Soazig", level50, 1);
++  assert.deepEqual(Object.keys(reference.slots).sort(), [
++    "Quickbar2|Hotkey_1",
++    "Quickbar|Hotkey_0",
++    "Quickbar|Hotkey_1",
++    "Quickbar|Hotkey_2",
++    "Quickbar|Hotkey_3",
++    "Quickbar|Hotkey_4",
++    "Quickbar|Hotkey_6",
++  ]);
++});
++
++test("fills each slot with the best this character has", () => {
++  const reference = quickbarReferenceFromIni("Soazig", level50, 1);
++  const result = applyQuickbarReference(level50, reference, level15, planner);
++  assert.deepEqual(hotkeys(result.text), {
++    Hotkey_1: "10,0,Lesser Lullaby,0",
++    Hotkey_2: "10,0,Bark Skin,0",
++    Hotkey_3: "8,0,Armor of Faith II,0",
++    Hotkey_4: "10,0,Lesser Lullaby / Bark Skin,0",
++    Hotkey_5: "52,7,Macro #7,14",
++  });
++  assert.deepEqual(hotkeys(result.text, "Quickbar2"), {
++    Hotkey_1: "35,0,Taunting Blade,0",
++  });
++  assert.ok(result.text.includes("[Chat]\r\nx=1"));
++  assert.deepEqual(
++    result.waiting.map((w) => [w.original, w.now]),
++    [
++      ["Lunging Blade", null],
++      ["Superior Lullaby", "Lesser Lullaby"],
++      ["Superior Skin of the Redwood", "Bark Skin"],
++      ["Armor of Faith III", "Armor of Faith II"],
++      [
++        "Superior Lullaby / Superior Skin of the Redwood",
++        "Lesser Lullaby / Bark Skin",
++      ],
++      ["Chant of Healing", null],
++    ],
++  );
++});
++
++test("leaves the client's own rewrite of a slot alone", () => {
++  const reference = quickbarReferenceFromIni("Soazig", level50, 1);
++  const first = applyQuickbarReference(level50, reference, level15, planner);
++  // The client saves the hotkey with the real list position and icon.
++  const saved = first.text.replace(
++    "Hotkey_2=10,0,Bark Skin,0",
++    "Hotkey_2=10,102,Bark Skin,13",
++  );
++  const second = applyQuickbarReference(
++    saved,
++    first.reference,
++    level15,
++    planner,
++  );
++  assert.equal(second.changed, false);
++  assert.deepEqual(second.released, []);
++});
++
++test("gives a slot back to the player once they change it", () => {
++  const reference = quickbarReferenceFromIni("Soazig", level50, 1);
++  const first = applyQuickbarReference(level50, reference, level15, planner);
++  const edited = first.text
++    .replace("Hotkey_2=10,0,Bark Skin,0", "Hotkey_2=10,101,Minor Bark Skin,10")
++    .replace("[Quickbar]\r\nGroupSize=10", "[Quickbar]\r\nGroupSize=10\r\nHotkey_0=52,1,Macro #1,0");
++  const second = applyQuickbarReference(
++    edited,
++    first.reference,
++    level15,
++    planner,
++  );
++  assert.deepEqual(second.released.sort(), [
++    "Quickbar|Hotkey_0",
++    "Quickbar|Hotkey_2",
++  ]);
++  assert.equal(hotkeys(second.text).Hotkey_2, "10,101,Minor Bark Skin,10");
++  assert.equal(hotkeys(second.text).Hotkey_0, "52,1,Macro #1,0");
++});
++
++test("upgrades slots as the character learns more", () => {
++  const reference = quickbarReferenceFromIni("Soazig", level50, 1);
++  const first = applyQuickbarReference(level50, reference, level15, planner);
++  const level50Available: QuickbarAvailable = {
++    spells: [
++      ...level15.spells,
++      { name: "Lullaby", level: 22 },
++      { name: "Superior Lullaby", level: 49 },
++      { name: "Superior Skin of the Redwood", level: 40 },
++      { name: "Chant of Healing", level: 30 },
++    ],
++    abilities: [...level15.abilities, { name: "Armor of Faith III" }],
++    styles: [{ name: "Taunting Blade" }, { name: "Lunging Blade" }],
++  };
++  const second = applyQuickbarReference(
++    first.text,
++    first.reference,
++    level50Available,
++    planner,
++  );
++  assert.deepEqual(second.waiting, []);
++  assert.equal(hotkeys(second.text).Hotkey_1, "10,0,Superior Lullaby,0");
++  assert.equal(
++    hotkeys(second.text).Hotkey_4,
++    "10,0,Superior Lullaby / Superior Skin of the Redwood,0",
++  );
++  assert.equal(hotkeys(second.text).Hotkey_0, "35,0,Lunging Blade,0");
++});
+diff --git a/apps/launcher/node-src/services/quickbar-downlevel.ts b/apps/launcher/node-src/services/quickbar-downlevel.ts
+new file mode 100644
+index 000000000..d0a4d0a1a
+--- /dev/null
++++ b/apps/launcher/node-src/services/quickbar-downlevel.ts
+@@ -0,0 +1,352 @@
++import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
++import path from "node:path";
++import {
++  extractNamedSection,
++  replaceOrAppendNamedSection,
++  safeCharacterName,
++} from "./ini-panels.ts";
++
++/**
++ * Quickbars kept for a character's future levels.
++ *
++ * Bars copied from a higher-level character (a snapshot, a beta character of
++ * the same name) name spells, styles and abilities this one does not have yet.
++ * The client drops those hotkeys on its next save, or worse, binds them to
++ * whatever now sits at the saved list position with the same icon. So the
++ * launcher keeps the copied bars as a reference and fills each slot with the
++ * best this character has: the spell itself once known, else the highest spell
++ * of the same kind (the char planner's groups), the highest rank of a tiered
++ * ability, or nothing until it is learned.
++ *
++ * Hotkeys are written by name with icon 0: for spells, styles and abilities the
++ * client then looks the name up in the character's lists and fixes the id and
++ * icon itself; a name it cannot find is dropped instead of bound to another
++ * skill. A slot the player changes afterwards is theirs and no longer managed.
++ */
++
++export const QUICKBAR_SECTIONS = ["Quickbar", "Quickbar2", "Quickbar3"];
++
++/** Hotkey types whose target depends on the character's level. */
++const SPELL = 10;
++const ABILITY = 8;
++const STYLE = 35;
++const MANAGED_TYPES = new Set([SPELL, ABILITY, STYLE]);
++
++export interface QuickbarSlot {
++  /** The hotkey as copied, e.g. `10,206,Hypnotic Harmony,857`. */
++  original: string;
++  /** What the launcher last wrote here; null when it left the slot empty. */
++  written?: string | null;
++}
++
++export interface QuickbarReference {
++  character: string;
++  updatedAtMs: number;
++  /** Keyed `Section|Hotkey_N`. */
++  slots: Record<string, QuickbarSlot>;
++}
++
++/** What the character can use now, from the server's macro editor catalog. */
++export interface QuickbarAvailable {
++  spells: { name: string; level: number }[];
++  abilities: { name: string }[];
++  styles: { name: string }[];
++}
++
++/** The char planner's spell groups for the character's class. */
++export interface CharPlannerClass {
++  specs?: {
++    keyName?: string;
++    groups?: { key?: string; spells?: { name?: string; level?: number }[] }[];
++  }[];
++}
++
++export interface QuickbarWaiting {
++  slot: string;
++  original: string;
++  /** The name used in its place, or null while the slot is left empty. */
++  now: string | null;
++}
++
++export interface QuickbarApplyResult {
++  text: string;
++  reference: QuickbarReference;
++  changed: boolean;
++  waiting: QuickbarWaiting[];
++  released: string[];
++}
++
++interface Hotkey {
++  type: number;
++  name: string;
++}
++
++function parseHotkey(value: string): Hotkey | null {
++  const parts = value.split(",");
++  if (parts.length < 4) return null;
++  const type = Number(parts[0]);
++  if (!Number.isInteger(type)) return null;
++  return { type, name: parts.slice(2, -1).join(",").trim() };
++}
++
++function sameHotkey(a: string, b: string): boolean {
++  const left = parseHotkey(a);
++  const right = parseHotkey(b);
++  return (
++    !!left &&
++    !!right &&
++    left.type === right.type &&
++    left.name.toLowerCase() === right.name.toLowerCase()
++  );
++}
++
++function hotkeyLines(section: string): Map<string, string> {
++  const hotkeys = new Map<string, string>();
++  for (const line of section.split(/\r?\n/u)) {
++    const match = /^\s*(Hotkey_\d+)\s*=\s*(.*?)\s*$/u.exec(line);
++    if (match) hotkeys.set(match[1], match[2]);
++  }
++  return hotkeys;
++}
++
++/** The managed slots of an INI text's quickbars. */
++export function quickbarReferenceFromIni(
++  character: string,
++  text: string,
++  nowMs = Date.now(),
++): QuickbarReference {
++  const slots: Record<string, QuickbarSlot> = {};
++  for (const section of QUICKBAR_SECTIONS) {
++    const body = extractNamedSection(text, section);
++    if (body === null) continue;
++    for (const [key, value] of hotkeyLines(body)) {
++      const hotkey = parseHotkey(value);
++      if (hotkey && MANAGED_TYPES.has(hotkey.type) && hotkey.name)
++        slots[`${section}|${key}`] = { original: value };
++    }
++  }
++  return { character, updatedAtMs: nowMs, slots };
++}
++
++const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
++
++/** "Armor of Faith III" -> ["armor of faith", 3]; no rank -> rank 0. */
++function abilityRank(name: string): [string, number] {
++  const match = /^(.*?)\s+([IVX]+|\d+)$/u.exec(name.trim());
++  if (!match) return [name.trim().toLowerCase(), 0];
++  const roman = ROMAN.indexOf(match[2]);
++  const rank = roman >= 0 ? roman + 1 : Number(match[2]);
++  return Number.isFinite(rank) && rank > 0
++    ? [match[1].toLowerCase(), rank]
++    : [name.trim().toLowerCase(), 0];
++}
++
++class Catalog {
++  private readonly spells = new Map<string, string>();
++  private readonly abilities = new Map<string, string>();
++  private readonly styles = new Map<string, string>();
++  /** Lower-case spell name -> the members of its group, highest level first. */
++  private readonly groups = new Map<string, { name: string; level: number }[]>();
++
++  constructor(available: QuickbarAvailable, planner: CharPlannerClass) {
++    for (const spell of available.spells)
++      this.spells.set(spell.name.toLowerCase(), spell.name);
++    for (const ability of available.abilities)
++      this.abilities.set(ability.name.toLowerCase(), ability.name);
++    for (const style of available.styles)
++      this.styles.set(style.name.toLowerCase(), style.name);
++    for (const spec of planner.specs ?? [])
++      for (const group of spec.groups ?? []) {
++        const members = (group.spells ?? [])
++          .filter((spell) => typeof spell.name === "string" && spell.name)
++          .map((spell) => ({ name: spell.name!, level: spell.level ?? 0 }))
++          .sort((a, b) => b.level - a.level);
++        for (const member of members) {
++          const key = member.name.toLowerCase();
++          if (!this.groups.has(key)) this.groups.set(key, members);
++        }
++      }
++  }
++
++  /** The spell itself, else the highest known spell of its group. */
++  spell(name: string): string | null {
++    const known = this.spells.get(name.toLowerCase());
++    if (known) return known;
++    for (const member of this.groups.get(name.toLowerCase()) ?? []) {
++      const candidate = this.spells.get(member.name.toLowerCase());
++      if (candidate) return candidate;
++    }
++    return null;
++  }
++
++  ability(name: string): string | null {
++    const known = this.abilities.get(name.toLowerCase());
++    if (known) return known;
++    const [base, rank] = abilityRank(name);
++    if (rank === 0) return null;
++    let best: [string, number] | null = null;
++    for (const candidate of this.abilities.values()) {
++      const [candidateBase, candidateRank] = abilityRank(candidate);
++      if (
++        candidateBase === base &&
++        candidateRank > 0 &&
++        candidateRank <= rank &&
++        (!best || candidateRank > best[1])
++      )
++        best = [candidate, candidateRank];
++    }
++    return best?.[0] ?? null;
++  }
++
++  style(name: string): string | null {
++    return this.styles.get(name.toLowerCase()) ?? null;
++  }
++}
++
++/** The hotkey for a slot now, or null to leave it empty. */
++function resolveSlot(original: string, catalog: Catalog): string | null {
++  const hotkey = parseHotkey(original);
++  if (!hotkey) return null;
++  let name: string | null = null;
++  if (hotkey.type === SPELL) {
++    // A doublebind is listed as "First / Second"; the client finds the one
++    // bound with those two spells by that name.
++    const halves = hotkey.name.split(" / ");
++    const resolved = halves.map((half) => catalog.spell(half));
++    name = resolved.every((half) => half !== null)
++      ? halves.length > 1 &&
++        resolved.every((half, i) => half === halves[i])
++        ? hotkey.name
++        : resolved.join(" / ")
++      : null;
++    // A doublebind of known spells may not be bound; the client drops it then.
++    if (halves.length > 1 && name !== null) return `${SPELL},0,${name},0`;
++  } else if (hotkey.type === ABILITY) name = catalog.ability(hotkey.name);
++  else if (hotkey.type === STYLE) name = catalog.style(hotkey.name);
++  if (name === null || name.includes(",")) return null;
++  return `${hotkey.type},0,${name},0`;
++}
++
++function setHotkeys(
++  text: string,
++  section: string,
++  edits: Map<string, string | null>,
++): string {
++  const newline = text.includes("\r\n") ? "\r\n" : "\n";
++  const body = extractNamedSection(text, section) ?? `[${section}]`;
++  const lines = body.split(/\r?\n/u);
++  const remaining = new Map(edits);
++  const updated: string[] = [];
++  for (const line of lines) {
++    const match = /^\s*(Hotkey_\d+)\s*=/u.exec(line);
++    if (match && remaining.has(match[1])) {
++      const value = remaining.get(match[1]);
++      remaining.delete(match[1]);
++      if (value !== null) updated.push(`${match[1]}=${value}`);
++    } else updated.push(line);
++  }
++  for (const [key, value] of remaining)
++    if (value !== null) updated.push(`${key}=${value}`);
++  return replaceOrAppendNamedSection(text, section, updated.join(newline));
++}
++
++/** Rewrites the managed slots of an INI text for what the character has now. */
++export function applyQuickbarReference(
++  text: string,
++  reference: QuickbarReference,
++  available: QuickbarAvailable,
++  planner: CharPlannerClass,
++): QuickbarApplyResult {
++  const catalog = new Catalog(available, planner);
++  const current = new Map<string, Map<string, string>>();
++  for (const section of QUICKBAR_SECTIONS) {
++    const body = extractNamedSection(text, section);
++    current.set(section, body === null ? new Map() : hotkeyLines(body));
++  }
++
++  const slots: Record<string, QuickbarSlot> = {};
++  const edits = new Map<string, Map<string, string | null>>();
++  const waiting: QuickbarWaiting[] = [];
++  const released: string[] = [];
++  for (const [slot, entry] of Object.entries(reference.slots)) {
++    const [section, key] = slot.split("|");
++    const now = current.get(section)?.get(key);
++    // The player put something else here: the slot is theirs from now on.
++    if (
++      entry.written !== undefined &&
++      now !== undefined &&
++      (entry.written === null || !sameHotkey(now, entry.written))
++    ) {
++      released.push(slot);
++      continue;
++    }
++    const target = resolveSlot(entry.original, catalog);
++    // Copied hotkeys carry the higher level's ids and icons, which may point
++    // at another skill here, so the first pass writes every slot by name. The
++    // client then saves it with its own id and icon: that is still ours.
++    const settled =
++      entry.written !== undefined &&
++      (target === null
++        ? now === undefined
++        : now !== undefined && sameHotkey(now, target));
++    if (!settled) {
++      const sectionEdits = edits.get(section) ?? new Map<string, string | null>();
++      sectionEdits.set(key, target);
++      edits.set(section, sectionEdits);
++    }
++    slots[slot] = { original: entry.original, written: target };
++    const originalName = parseHotkey(entry.original)?.name ?? "";
++    const targetName = target === null ? null : (parseHotkey(target)?.name ?? null);
++    if (targetName?.toLowerCase() !== originalName.toLowerCase())
++      waiting.push({ slot, original: originalName, now: targetName });
++  }
++
++  let updated = text;
++  for (const [section, sectionEdits] of edits)
++    updated = setHotkeys(updated, section, sectionEdits);
++  return {
++    text: updated,
++    reference: { ...reference, slots },
++    changed: updated !== text,
++    waiting,
++    released,
++  };
++}
++
++export function resolveQuickbarReferenceDirectory(configFile: string): string {
++  return path.join(path.dirname(configFile), "quickbar-references");
++}
++
++function referenceFile(directory: string, character: string): string {
++  return path.join(directory, `${safeCharacterName(character)}.json`);
++}
++
++export async function loadQuickbarReference(
++  directory: string,
++  character: string,
++): Promise<QuickbarReference | null> {
++  try {
++    const parsed = JSON.parse(
++      await readFile(referenceFile(directory, character), "utf8"),
++    ) as QuickbarReference;
++    return parsed && typeof parsed.slots === "object" ? parsed : null;
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
++    throw error;
++  }
++}
++
++export async function saveQuickbarReference(
++  directory: string,
++  reference: QuickbarReference,
++): Promise<void> {
++  await mkdir(directory, { recursive: true });
++  const file = referenceFile(directory, reference.character);
++  if (Object.keys(reference.slots).length === 0) {
++    await rm(file, { force: true });
++    return;
++  }
++  const temporary = `${file}.${process.pid}.tmp`;
++  await writeFile(temporary, JSON.stringify(reference, null, 2), "utf8");
++  await rename(temporary, file);
++}
+diff --git a/apps/launcher/src/components/LauncherProvider.tsx b/apps/launcher/src/components/LauncherProvider.tsx
+index 35f84d741..afda36f0a 100644
+--- a/apps/launcher/src/components/LauncherProvider.tsx
++++ b/apps/launcher/src/components/LauncherProvider.tsx
+@@ -1,10 +1,12 @@
+ import { useClientStore } from "../store/clientStore";
+ import { useListen } from "../hooks/useListen";
++import { useQuickbarDownlevel } from "../hooks/useQuickbarDownlevel";
+ 
+ interface Props {}
+ 
+ export default function LauncherProvider({}: Props) {
+   const isInInput = useClientStore((a) => a.isInInput);
++  useQuickbarDownlevel();
+   useListen("request-focus-change", async (_event: any) => {
+     //console.log("requestfocusChange", isInInput);
+     //console.log("requestfocuschange  document.activeElement " + document.activeElement?.tagName ,  document.activeElement);
+diff --git a/apps/launcher/src/hooks/useQuickbarDownlevel.ts b/apps/launcher/src/hooks/useQuickbarDownlevel.ts
+new file mode 100644
+index 000000000..b309ef581
+--- /dev/null
++++ b/apps/launcher/src/hooks/useQuickbarDownlevel.ts
+@@ -0,0 +1,100 @@
++import { useEffect } from "react";
++import { usePlayerInfo } from "../btui/components/PlayerInfoProvider";
++import { httpGet, isCompanionWindow, isTauri } from "../http/http";
++import { invoke } from "../runtime";
++
++/** Sent after quickbars are copied, so their reference is applied at once. */
++export const QUICKBAR_REFERENCE_CHANGED = "bt-quickbar-reference-changed";
++
++const CHECK_INTERVAL_MS = 60_000;
++
++interface CatalogEntry {
++  name?: unknown;
++  level?: unknown;
++}
++
++const planners = new Map<number, Promise<unknown>>();
++/** What each character's bars were last filled for. */
++const filledFor = new Map<string, string>();
++let running = false;
++
++const names = (value: unknown) =>
++  Array.isArray(value)
++    ? (value as CatalogEntry[])
++        .filter((entry) => typeof entry?.name === "string")
++        .map((entry) => ({
++          name: entry.name as string,
++          level: Number(entry.level) || 0,
++        }))
++    : [];
++
++async function fill(character: string, classId: number) {
++  if (running) return;
++  running = true;
++  try {
++    const reference = await invoke<{ updatedAtMs: number } | null>(
++      "get_quickbar_reference",
++      { character },
++    );
++    if (!reference) return;
++    // What the logged-in character can use now (the macro editor's catalog).
++    const catalog = await httpGet("macros/editor-data");
++    if (!catalog?.success) return;
++    const available = {
++      spells: names(catalog.spells),
++      abilities: names(catalog.abilities).map(({ name }) => ({ name })),
++      styles: names(catalog.styles).map(({ name }) => ({ name })),
++    };
++    const signature = JSON.stringify([reference.updatedAtMs, available]);
++    if (filledFor.get(character) === signature) return;
++    if (!planners.has(classId))
++      planners.set(
++        classId,
++        httpGet(`charplanner/${classId}/generate`).catch((error) => {
++          planners.delete(classId);
++          throw error;
++        }),
++      );
++    const planner = await planners.get(classId);
++    const result = await invoke<{ applied: boolean }>(
++      "apply_quickbar_downlevel",
++      { character, available, planner },
++    );
++    if (result.applied) filledFor.set(character, signature);
++  } catch (error) {
++    console.warn("[Quickbars] could not fill the bars for this level", error);
++  } finally {
++    running = false;
++  }
++}
++
++/**
++ * Keeps the logged-in character's reference quickbars filled with the best it
++ * can use at its level (node-src/services/quickbar-downlevel.ts). Runs in the
++ * launcher window only.
++ */
++export function useQuickbarDownlevel() {
++  const { playerInfo } = usePlayerInfo();
++  const character =
++    playerInfo?.isValid && playerInfo.name ? playerInfo.name.trim() : "";
++  const classId = playerInfo?.classId ?? 0;
++  const level = playerInfo?.level ?? 0;
++  useEffect(() => {
++    if (
++      !isTauri ||
++      isCompanionWindow ||
++      window.location.pathname.startsWith("/btui") ||
++      !character ||
++      !classId
++    )
++      return;
++    const run = () => void fill(character, classId);
++    run();
++    const timer = window.setInterval(run, CHECK_INTERVAL_MS);
++    window.addEventListener(QUICKBAR_REFERENCE_CHANGED, run);
++    return () => {
++      window.clearInterval(timer);
++      window.removeEventListener(QUICKBAR_REFERENCE_CHANGED, run);
++    };
++  }, [character, classId, level]);
++}
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index d8a033398..295349a4d 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -11,6 +11,7 @@ import {
+   SettingsTextInput,
+   SettingsToggleGrid,
+ } from "./skin";
++import { QUICKBAR_REFERENCE_CHANGED } from "../hooks/useQuickbarDownlevel";
+ 
+ /**
+  * Character settings: everything a player does with their characters' INIs.
+@@ -451,7 +452,10 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         liveCharacter: liveCharacter || undefined,
+       });
+       setLines(describeCopyResult(result, sourceLabel));
+-      if (result.copied.length > 0) setTargets([]);
++      if (result.copied.length > 0) {
++        setTargets([]);
++        window.dispatchEvent(new Event(QUICKBAR_REFERENCE_CHANGED));
++      }
+       await refresh();
+     });
+ 

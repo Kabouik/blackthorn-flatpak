@@ -287,6 +287,16 @@ modules:
           cp /app/share/blackthorn-cef-arm64/* build/cef-runtime/
         fi
 
+      # Launcher changes not upstream yet, as patches against the monorepo
+      # (apps/launcher/...); each is named in --version.
+      - |
+        set -e
+        for p in flatpak/patches/*.patch; do
+          [ -e "$p" ] || continue
+          patch -p3 --forward < "$p"
+          [ ! -f flatpak/version ] || printf 'Launcher patch: %s\n' "$(basename "$p" .patch)" >> flatpak/version
+        done
+
       # The "prepare" script installs husky git hooks and assumes it's running
       # inside the full blackthorn monorepo (climbs two dirs to the repo root);
       # here the source tree is just the launcher subtree, and git hooks are
