@@ -174,7 +174,7 @@ jobs:
           token: ${{ secrets.LAUNCHER_TOKEN }}
           path: upstream
           # Test builds merge other PRs, which needs the history.
-          fetch-depth: ${{ github.ref != 'refs/heads/main' && 0 || 1 }}
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
 
       # Test build: upstream PRs #1654 and #1655 (heads pinned) merged onto
       # the tag input (PR #1653's head, 21928deb2), with git, unchanged.
