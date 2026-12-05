@@ -301,6 +301,11 @@ modules:
       - |
         [ "$(uname -m)" != aarch64 ] || sh flatpak/aarch64/patch-launcher.sh
 
+      # Native surface writer for the Electron in-game renderer
+      # (build/surface-writer/out), in launchers that have one.
+      - |
+        [ ! -f scripts/build-surface-writer.mjs ] || npm run surface-writer:build
+
       # Build TypeScript frontend (Vite), type-check the Electron host, then
       # compile and bundle the Electron main/preload processes with esbuild
       - npm run electron:build
@@ -340,6 +345,12 @@ modules:
 
       # electron-builder uses executableName verbatim; rename to drop the space
       - mv '/app/lib/launcher/Blackthorn Launcher' /app/lib/launcher/blackthorn-launcher
+
+      # Launchers that ship a Linux surface writer: without it the Electron
+      # in-game renderer stays off.
+      - |
+        ! grep -q '\*\.so' electron-builder.yml ||
+          test -f /app/lib/launcher/resources/surface-writer/libbtui_surface_writer.so
 
       # aarch64: the launcher must be native and koffi's arm64 build must be the
       # one electron-builder unpacked next to app.asar.
