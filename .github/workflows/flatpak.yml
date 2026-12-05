@@ -188,6 +188,12 @@ jobs:
           git merge --no-edit d3274ecf15a706c76efc42c99fe047c983909cf9
           git merge --no-edit f7cd8622044be94d89b38f346152869f2f24723b
           git log --oneline -8
+          # #1653 removes Companion mode and isCompanionWindow, which #1655's
+          # hook checks: drop the check (the patch posted in #1655's thread).
+          f=apps/launcher/src/hooks/useQuickbarDownlevel.ts
+          sed -i 's/import { httpGet, isCompanionWindow, isTauri } from/import { httpGet, isTauri } from/; /^      isCompanionWindow ||$/d' "$f"
+          ! grep -n isCompanionWindow "$f"
+          git diff
 
       # Upstream carries its own copy of this directory; replace it rather than
       # copying into it, so the build uses this repo's manifest.
