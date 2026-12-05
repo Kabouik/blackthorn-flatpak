@@ -309,6 +309,18 @@ jobs:
           flatpak-node-generator --no-requests-cache npm upstream/apps/launcher/package-lock.json \
             -o upstream/apps/launcher/flatpak/generated-sources.json
 
+      # The generator adds Playwright's test browsers (Chrome, Firefox, ffmpeg:
+      # a few hundred MB from cdn.playwright.dev) that the build never uses
+      # (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD). Their downloads stall and fail builds.
+      # Runs on cached sources too.
+      - name: Drop Playwright browsers from npm offline sources
+        run: |
+          f=upstream/apps/launcher/flatpak/generated-sources.json
+          jq '[.[] | select((.dest // "") | startswith("flatpak-node/cache/ms-playwright/") | not)]' \
+            "$f" > "$f.tmp"
+          echo "Dropped $(( $(jq length "$f") - $(jq length "$f.tmp") )) Playwright sources"
+          mv "$f.tmp" "$f"
+
       - name: Free disk space (aarch64)
         if: matrix.arch == 'aarch64'
         run: |
@@ -322,11 +334,17 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder appstream
           sudo flatpak remote-add --system --if-not-exists flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
-          sudo flatpak install --system -y --noninteractive \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08 \
-            org.freedesktop.Sdk.Extension.node20//24.08 \
-            org.electronjs.Electron2.BaseApp//24.08
+          # Flathub answers 503 now and then: retry before failing the build.
+          for attempt in 1 2 3 4; do
+            sudo flatpak install --system -y --noninteractive \
+              org.freedesktop.Platform//24.08 \
+              org.freedesktop.Sdk//24.08 \
+              org.freedesktop.Sdk.Extension.node20//24.08 \
+              org.electronjs.Electron2.BaseApp//24.08 && break
+            [ "$attempt" = 4 ] && exit 1
+            echo "Flathub install failed (attempt $attempt), retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
 
       # xvfb for the flatpak-builder action, ostree for the inspection below;
       # the x86_64 image has them, the arm64 image may not.
