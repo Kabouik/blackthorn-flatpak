@@ -14,8 +14,28 @@ on:
         default: 'master'
 
 jobs:
+  # The Wine game-launch helper and the stats panel are Win32 binaries; the
+  # release pipeline builds them on Windows too. The test patches do not
+  # touch native code, so they are built from the ref as is.
+  native-game-tools:
+    name: Build native game tools (Win32)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: daoc-blackthorn/blackthorn
+          token: ${{ secrets.LAUNCHER_TOKEN }}
+          ref: ${{ inputs.ref }}
+      - run: node apps/launcher/scripts/build-native-game-tools.mjs --include-wine-helper
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-native-game-tools
+          path: apps/launcher/build/native-game-tools/*
+          if-no-files-found: error
+
   build:
     name: Build Flatpak (x86_64)
+    needs: native-game-tools
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -45,6 +65,12 @@ jobs:
           git rev-parse HEAD > ../base-sha
           git -c user.name=test -c user.email=test@localhost am ../packaging/patches/*.patch
           git log --oneline -6
+
+      - name: Download native game tools
+        uses: actions/download-artifact@v4
+        with:
+          name: launcher-native-game-tools
+          path: upstream/apps/launcher/build/native-game-tools
 
       - name: Test build identity
         run: |
@@ -102,6 +128,7 @@ jobs:
           flatpak build-bundle --arch=x86_64 \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             repo "$BUNDLE" "$APP_ID"
+          ostree --repo=repo ls -R "app/$APP_ID/x86_64/master" /files/lib/launcher/resources/native-game-tools
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
