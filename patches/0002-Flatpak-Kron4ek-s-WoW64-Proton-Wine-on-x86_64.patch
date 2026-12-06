@@ -1,0 +1,84 @@
+From beedc5cd8f4bcf686fdddb11fbfc30f396fc9cdf Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Sun, 6 Dec 2026 18:02:34 +0100
+Subject: [PATCH] Flatpak: Kron4ek's WoW64 Proton Wine on x86_64
+
+---
+ .../flatpak/com.blackthorn.daoc.Launcher.yml      | 10 +++++-----
+ apps/launcher/flatpak/update-wine-sources.py      | 15 +++++++++++----
+ 2 files changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml b/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
+index 3c86b45d8..dd0cd8315 100644
+--- a/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
++++ b/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
+@@ -90,9 +90,9 @@ cleanup:
+   - '*.a'
+ 
+ modules:
+-  # x86_64: Kron4ek's WoW64 Wine. On aarch64 the hangover module below provides
+-  # /app/wine instead, with the same layout. Release builds take the newest
+-  # stable build and Hangover release (update-wine-sources.py); the versions
++  # x86_64: Kron4ek's WoW64 build of Proton's Wine. On aarch64 the hangover
++  # module below provides /app/wine instead, with the same layout. Release
++  # builds take the newest of each (update-wine-sources.py); the versions
+   # pinned here are the fallback for local builds.
+   - name: wine
+     only-arches: [x86_64]
+@@ -114,8 +114,8 @@ modules:
+         printf 'Wine %s (Kron4ek build, WoW64)\n' "$v" > /app/share/blackthorn/wine-version
+     sources:
+       - type: file
+-        url: https://github.com/Kron4ek/Wine-Builds/releases/download/11.0/wine-11.0-amd64-wow64.tar.xz
+-        sha256: 39574efa1132c3ca0d5c77dd2eddbe4a49cca0d6cc2c290ff4924493a1c40314
++        url: https://github.com/Kron4ek/Wine-Builds/releases/download/proton-11.0-3/wine-proton-11.0-3-amd64-wow64.tar.xz
++        sha256: 152cfcbc7b5e97ab40bfb648aecb8f874fd4a17246b6491c77fe8295374c9718
+       - type: script
+         dest-filename: winecfg.sh
+         commands:
+diff --git a/apps/launcher/flatpak/update-wine-sources.py b/apps/launcher/flatpak/update-wine-sources.py
+index 2a521d3d1..1c1a20205 100755
+--- a/apps/launcher/flatpak/update-wine-sources.py
++++ b/apps/launcher/flatpak/update-wine-sources.py
+@@ -1,7 +1,9 @@
+ #!/usr/bin/env python3
+ """Point the manifest at the newest Wine builds before a release build.
+ 
+-x86_64: the newest stable Kron4ek WoW64 build (a release tagged N.0 or N.0.x).
++x86_64: the newest Kron4ek WoW64 build of Proton's Wine (KRON4EK_WINE=proton,
++the default: releases tagged proton-N.N-N), or of stable Wine
++(KRON4EK_WINE=stable: releases tagged N.0 or N.0.x).
+ aarch64: the newest Hangover release, for HANGOVER_DISTRO (debian13_trixie by
+ default). The manifest's pinned url and sha256 are replaced in place; the
+ checksums come from GitHub's release asset digests. When neither release has
+@@ -17,7 +19,10 @@ import re
+ import sys
+ import urllib.request
+ 
+-STABLE_WINE = re.compile(r"^\d+\.0(\.\d+)*$")
++KRON4EK_TAGS = {
++    "proton": re.compile(r"^proton-\d+\.\d+(-\d+)?$"),
++    "stable": re.compile(r"^\d+\.0(\.\d+)*$"),
++}
+ 
+ 
+ def api(path):
+@@ -41,11 +46,13 @@ def asset(release, name):
+ 
+ 
+ def wine():
++    build = os.environ.get("KRON4EK_WINE", "proton")
++    tags = KRON4EK_TAGS[build]
+     for release in api("repos/Kron4ek/Wine-Builds/releases?per_page=50"):
+         tag = release["tag_name"]
+-        if STABLE_WINE.match(tag) and not release["prerelease"]:
++        if tags.match(tag) and not release["prerelease"]:
+             return asset(release, f"wine-{tag}-amd64-wow64.tar.xz")
+-    sys.exit("Kron4ek/Wine-Builds: no stable release found")
++    sys.exit(f"Kron4ek/Wine-Builds: no {build} release found")
+ 
+ 
+ def hangover():
+-- 
+2.54.0
+
