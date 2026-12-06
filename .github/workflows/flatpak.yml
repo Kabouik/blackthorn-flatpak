@@ -12,13 +12,61 @@ on:
         description: 'daoc-blackthorn/blackthorn commit or branch'
         required: true
         default: 'master'
+      flatpak:
+        description: 'Build the Flatpak'
+        type: boolean
+        default: true
+      bridge:
+        description: 'Build the BTUI game bridge DLL (run with BTUI_CEF_DEV_BRIDGE=/tmp/btui_game_bridge.dll)'
+        type: boolean
+        default: false
 
 jobs:
+  # The in-game bridge, built like the release pipeline builds it, unsigned.
+  bridge:
+    name: Build game bridge (Win32)
+    if: inputs.bridge
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: packaging
+      - uses: actions/checkout@v4
+        with:
+          repository: daoc-blackthorn/blackthorn
+          token: ${{ secrets.LAUNCHER_TOKEN }}
+          ref: ${{ inputs.ref }}
+          path: upstream
+      - name: Apply test patches
+        working-directory: upstream
+        shell: bash
+        run: |
+          git -c user.name=test -c user.email=test@localhost am ../packaging/patches/*.patch
+          git log --oneline -6
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Build and test
+        working-directory: upstream/apps/launcher
+        run: |
+          cmake -S native/btui-ingame -B build/native-release -A Win32 -DBTUI_BUILD_BRIDGE=ON -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/native-release --config Release --parallel --target btui_game_bridge btui_protocol_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build/native-release -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: btui-game-bridge-test-${{ github.run_number }}
+          path: upstream/apps/launcher/build/native-release/bin/Release/btui_game_bridge.dll
+          if-no-files-found: error
+
   # The Wine game-launch helper and the stats panel are Win32 binaries; the
-  # release pipeline builds them on Windows too. The test patches do not
-  # touch native code, so they are built from the ref as is.
+  # release pipeline builds them on Windows too. No test patch touches
+  # them, so they are built from the ref as is.
   native-game-tools:
     name: Build native game tools (Win32)
+    if: inputs.flatpak
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +84,7 @@ jobs:
   build:
     name: Build Flatpak (x86_64)
     needs: native-game-tools
+    if: inputs.flatpak
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
