@@ -1,0 +1,51 @@
+From 626959133f06f668ef54b796065d0fb72d38aa9d Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Sun, 6 Dec 2026 16:25:41 +0100
+Subject: [PATCH] BTUI bridge: send mouse positions in frame pixels under Wine
+ too, as the Electron host expects
+
+---
+ .../native/btui-ingame/src/bridge_win.cpp       | 17 ++++-------------
+ 1 file changed, 4 insertions(+), 13 deletions(-)
+
+diff --git a/apps/launcher/native/btui-ingame/src/bridge_win.cpp b/apps/launcher/native/btui-ingame/src/bridge_win.cpp
+index b311c187e..54098612a 100644
+--- a/apps/launcher/native/btui-ingame/src/bridge_win.cpp
++++ b/apps/launcher/native/btui-ingame/src/bridge_win.cpp
+@@ -3014,15 +3014,8 @@ HitResult MakeHitResult(const WindowRenderState& window, POINT display_relative)
+     const std::uint32_t display_height = DisplayHeight(window);
+     const std::uint32_t source_width = window.state.width;
+     const std::uint32_t source_height = window.state.height;
+-    // The Linux host is native while this bridge runs under Wine. CEF mouse
+-    // events on that path are in view/DIP coordinates, not in the physical
+-    // pixels used by the D3D quad. Derive those coordinates from the logical
+-    // base size so they remain correct while an old frame is stretched during
+-    // a resize. Native Windows keeps the existing physical-pixel contract.
+     const std::uint32_t logical_width = LogicalWidth(window) != 0U
+         ? LogicalWidth(window) : source_width;
+-    const std::uint32_t logical_height = LogicalHeight(window) != 0U
+-        ? LogicalHeight(window) : source_height;
+     const std::uint32_t content_width = window.content_width != 0U
+         ? window.content_width : source_width;
+     const std::uint32_t content_height = window.content_height != 0U
+@@ -3033,13 +3026,11 @@ HitResult MakeHitResult(const WindowRenderState& window, POINT display_relative)
+             ScaleCoordinate(display_relative.x, source_width, display_width),
+             ScaleCoordinate(display_relative.y, source_height, display_height),
+         },
++        // The launcher's Electron host takes frame pixels on Windows and
++        // under Wine alike; it scales them to the page's CSS pixels itself.
+         {
+-            RunningUnderWine()
+-                ? ScaleCoordinate(display_relative.x, logical_width, display_width)
+-                : ScaleCoordinate(display_relative.x, source_width, display_width),
+-            RunningUnderWine()
+-                ? ScaleCoordinate(display_relative.y, logical_height, display_height)
+-                : ScaleCoordinate(display_relative.y, source_height, display_height),
++            ScaleCoordinate(display_relative.x, source_width, display_width),
++            ScaleCoordinate(display_relative.y, source_height, display_height),
+         },
+         display_relative,
+         {static_cast<LONG>(display_width), static_cast<LONG>(display_height)},
+-- 
+2.54.0
+
