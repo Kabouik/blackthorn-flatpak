@@ -1,0 +1,284 @@
+From b4d68a5859f8ee0b5c5f6eab9c1dc3aecc1fe374 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Sun, 6 Dec 2026 17:53:23 +0100
+Subject: [PATCH] Flatpak: newest stable Kron4ek Wine and Hangover at release
+ time; strip Hangover's debug sections
+
+---
+ .../flatpak/aarch64/strip-pe-debug.py         | 107 ++++++++++++++++++
+ .../flatpak/com.blackthorn.daoc.Launcher.yml  |  25 ++--
+ apps/launcher/flatpak/update-wine-sources.py  |  80 +++++++++++++
+ 3 files changed, 203 insertions(+), 9 deletions(-)
+ create mode 100755 apps/launcher/flatpak/aarch64/strip-pe-debug.py
+ create mode 100755 apps/launcher/flatpak/update-wine-sources.py
+
+diff --git a/apps/launcher/flatpak/aarch64/strip-pe-debug.py b/apps/launcher/flatpak/aarch64/strip-pe-debug.py
+new file mode 100755
+index 000000000..7eba6e4ca
+--- /dev/null
++++ b/apps/launcher/flatpak/aarch64/strip-pe-debug.py
+@@ -0,0 +1,107 @@
++#!/usr/bin/env python3
++"""Drop the DWARF debug sections from Windows DLLs and EXEs (PE files).
++
++Hangover ships its Windows libraries with their debug sections, about half of
++its size. Wine never reads them. The SDK's binutils cannot write ARM64 PE
++files, so this removes them itself: a PE file whose .debug* sections (and the
++COFF symbol table that names them) all follow its other sections is cut where
++they start, and its headers no longer list them. Any other file is left as it
++is.
++
++Usage: strip-pe-debug.py DIRECTORY...
++"""
++
++import os
++import struct
++import sys
++
++
++def strip(path):
++    with open(path, "rb") as file:
++        data = bytearray(file.read())
++    if data[:2] != b"MZ" or len(data) < 0x40:
++        return 0
++    pe = struct.unpack_from("<I", data, 0x3C)[0]
++    if data[pe : pe + 4] != b"PE\0\0":
++        return 0
++    coff = pe + 4
++    count, = struct.unpack_from("<H", data, coff + 2)
++    symbols, symbol_count = struct.unpack_from("<II", data, coff + 8)
++    optional_size, = struct.unpack_from("<H", data, coff + 16)
++    optional = coff + 20
++    magic, = struct.unpack_from("<H", data, optional)
++    if magic not in (0x10B, 0x20B):
++        return 0
++    pe32_plus = magic == 0x20B
++    section_alignment, = struct.unpack_from("<I", data, optional + 32)
++    directories = optional + (112 if pe32_plus else 96)
++    directory_count, = struct.unpack_from(
++        "<I", data, optional + (108 if pe32_plus else 92)
++    )
++    # A signed file's certificate is located by file offset: leave it.
++    if directory_count > 4 and struct.unpack_from("<II", data, directories + 32)[1]:
++        return 0
++
++    table = optional + optional_size
++    strings = symbols + symbol_count * 18 if symbols else 0
++    sections = []
++    for index in range(count):
++        entry = table + index * 40
++        name = bytes(data[entry : entry + 8]).rstrip(b"\0").decode("latin-1")
++        if name.startswith("/") and strings:
++            start = strings + int(name[1:])
++            name = bytes(data[start : data.index(0, start)]).decode("latin-1")
++        virtual_size, address, raw_size, raw = struct.unpack_from(
++            "<IIII", data, entry + 8
++        )
++        sections.append((name, virtual_size, address, raw_size, raw))
++
++    keep = [s for s in sections if not s[0].startswith(".debug")]
++    drop = [s for s in sections if s[0].startswith(".debug")]
++    if not drop or not keep or sections[: len(keep)] != keep:
++        return 0
++    cut = min(s[4] for s in drop if s[3]) if any(s[3] for s in drop) else len(data)
++    end_of_kept = max(s[4] + s[3] for s in keep)
++    if cut < end_of_kept or (symbols and symbols < cut):
++        return 0
++    # The kept sections cannot use a long (string-table) name once the
++    # symbol table is gone.
++    if any(data[table + i * 40] == ord("/") for i in range(len(keep))):
++        return 0
++
++    last = max(keep, key=lambda s: s[2])
++    image_size = last[2] + max(last[1], last[3])
++    image_size = -(-image_size // section_alignment) * section_alignment
++    struct.pack_into("<H", data, coff + 2, len(keep))
++    struct.pack_into("<II", data, coff + 8, 0, 0)
++    struct.pack_into("<I", data, optional + 56, image_size)
++    struct.pack_into("<I", data, optional + 64, 0)  # checksum: not computed
++    for index in range(len(keep), count):
++        entry = table + index * 40
++        data[entry : entry + 40] = bytes(40)
++    del data[cut:]
++    with open(path, "wb") as file:
++        file.write(data)
++    return 1
++
++
++def main():
++    before = after = changed = 0
++    for top in sys.argv[1:]:
++        for directory, _, files in os.walk(top):
++            for name in files:
++                path = os.path.join(directory, name)
++                if os.path.islink(path):
++                    continue
++                size = os.path.getsize(path)
++                if strip(path):
++                    changed += 1
++                    before += size
++                    after += os.path.getsize(path)
++    print(
++        f"strip-pe-debug: {changed} files, {before / 2**20:.0f} MB -> {after / 2**20:.0f} MB"
++    )
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml b/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
+index 598723d7b..3c86b45d8 100644
+--- a/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
++++ b/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
+@@ -91,13 +91,15 @@ cleanup:
+ 
+ modules:
+   # x86_64: Kron4ek's WoW64 Wine. On aarch64 the hangover module below provides
+-  # /app/wine instead, with the same layout.
++  # /app/wine instead, with the same layout. Release builds take the newest
++  # stable build and Hangover release (update-wine-sources.py); the versions
++  # pinned here are the fallback for local builds.
+   - name: wine
+     only-arches: [x86_64]
+     buildsystem: simple
+     build-commands:
+-      - tar xf wine-11.0-amd64-wow64.tar.xz
+-      - mv wine-11.0-amd64-wow64 /app/wine
++      - tar xf wine-*-amd64-wow64.tar.xz
++      - mv wine-*-amd64-wow64 /app/wine
+       # Strip headers, desktop files and man pages — not needed at runtime (~63 MB)
+       - rm -rf /app/wine/include /app/wine/share/applications /app/wine/share/man
+       # Mount-point directories for i386 compat extensions
+@@ -119,7 +121,7 @@ modules:
+         commands:
+           - exec /app/wine/bin/wine winecfg "$@"
+ 
+-  # aarch64: Hangover, Wine 11.16 built for ARM64 with x86 emulation inside Wine
++  # aarch64: Hangover, Wine built for ARM64 with x86 emulation inside Wine
+   # (ARM64EC + FEX for 64-bit x86 programs, FEX or Box64 for 32-bit ones), in
+   # place of Kron4ek's x86-64 Wine. It goes to /app/wine with the same layout so
+   # the launcher's PATH lookup of wine and wineserver is the same on both
+@@ -135,11 +137,11 @@ modules:
+     build-commands:
+       - |
+         set -e
+-        tar xf hangover_11.16_debian13_trixie_arm64.tar \
+-          'hangover-wine_11.16~trixie_arm64.deb' \
+-          hangover-libarm64ecfex_11.16_arm64.deb \
+-          hangover-libwow64fex_11.16_arm64.deb \
+-          hangover-wowbox64_11.16_arm64.deb
++        tar xf hangover_*_arm64.tar --wildcards \
++          'hangover-wine_*_arm64.deb' \
++          'hangover-libarm64ecfex_*_arm64.deb' \
++          'hangover-libwow64fex_*_arm64.deb' \
++          'hangover-wowbox64_*_arm64.deb'
+         install -d /app/wine
+         for deb in hangover-*.deb; do
+           ar p "$deb" data.tar.xz | tar xJ -C /app/wine --strip-components=2 ./usr
+@@ -147,6 +149,9 @@ modules:
+       # Headers, desktop files, man pages and Debian copyright files are not
+       # needed at run time.
+       - rm -rf /app/wine/include /app/wine/share/applications /app/wine/share/man /app/wine/share/doc
++      # Hangover's Windows libraries carry their DWARF debug sections, 1.3 of
++      # the 2.4 GB it unpacks to; Wine never reads them.
++      - python3 strip-pe-debug.py /app/wine/lib/wine
+       - install -Dm755 winecfg.sh /app/bin/winecfg
+       # Every NEEDED library of the core Wine binaries and Unix modules must
+       # resolve in the aarch64 runtime. Optional modules may lack libraries
+@@ -185,6 +190,8 @@ modules:
+         path: aarch64/wine.sh
+       - type: file
+         path: aarch64/blackthorn-cpus
++      - type: file
++        path: aarch64/strip-pe-debug.py
+       - type: file
+         url: https://github.com/AndreRH/hangover/releases/download/hangover-11.16/hangover_11.16_debian13_trixie_arm64.tar
+         sha256: b5493f5903ab3c05f78bf4c03b06ac0005eb26f732437748c1592fefa45e861a
+diff --git a/apps/launcher/flatpak/update-wine-sources.py b/apps/launcher/flatpak/update-wine-sources.py
+new file mode 100755
+index 000000000..2a521d3d1
+--- /dev/null
++++ b/apps/launcher/flatpak/update-wine-sources.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python3
++"""Point the manifest at the newest Wine builds before a release build.
++
++x86_64: the newest stable Kron4ek WoW64 build (a release tagged N.0 or N.0.x).
++aarch64: the newest Hangover release, for HANGOVER_DISTRO (debian13_trixie by
++default). The manifest's pinned url and sha256 are replaced in place; the
++checksums come from GitHub's release asset digests. When neither release has
++changed, the manifest is unchanged and flatpak-builder reuses its cached Wine
++module.
++
++Usage: update-wine-sources.py MANIFEST  (GITHUB_TOKEN raises the API rate limit)
++"""
++
++import json
++import os
++import re
++import sys
++import urllib.request
++
++STABLE_WINE = re.compile(r"^\d+\.0(\.\d+)*$")
++
++
++def api(path):
++    request = urllib.request.Request(f"https://api.github.com/{path}")
++    request.add_header("Accept", "application/vnd.github+json")
++    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
++    if token:
++        request.add_header("Authorization", f"Bearer {token}")
++    with urllib.request.urlopen(request, timeout=30) as response:
++        return json.load(response)
++
++
++def asset(release, name):
++    for item in release["assets"]:
++        if item["name"] == name:
++            digest = item.get("digest") or ""
++            if not digest.startswith("sha256:"):
++                sys.exit(f"{name}: the release gives no sha256 digest")
++            return item["browser_download_url"], digest[len("sha256:") :]
++    sys.exit(f"{release['tag_name']}: no asset {name}")
++
++
++def wine():
++    for release in api("repos/Kron4ek/Wine-Builds/releases?per_page=50"):
++        tag = release["tag_name"]
++        if STABLE_WINE.match(tag) and not release["prerelease"]:
++            return asset(release, f"wine-{tag}-amd64-wow64.tar.xz")
++    sys.exit("Kron4ek/Wine-Builds: no stable release found")
++
++
++def hangover():
++    release = api("repos/AndreRH/hangover/releases/latest")
++    version = release["tag_name"].removeprefix("hangover-")
++    distro = os.environ.get("HANGOVER_DISTRO", "debian13_trixie")
++    return asset(release, f"hangover_{version}_{distro}_arm64.tar")
++
++
++def pin(text, marker, url, sha256):
++    pattern = re.compile(
++        r"(url: )https://github\.com/" + re.escape(marker) + r"/\S+(\n\s+sha256: )[0-9a-f]{64}"
++    )
++    text, count = pattern.subn(lambda m: f"{m[1]}{url}{m[2]}{sha256}", text)
++    if count != 1:
++        sys.exit(f"{marker}: expected one pinned source in the manifest, found {count}")
++    print(f"{marker}: {url}")
++    return text
++
++
++def main():
++    manifest = sys.argv[1]
++    with open(manifest) as file:
++        text = file.read()
++    text = pin(text, "Kron4ek/Wine-Builds", *wine())
++    text = pin(text, "AndreRH/hangover", *hangover())
++    with open(manifest, "w") as file:
++        file.write(text)
++
++
++if __name__ == "__main__":
++    main()
+-- 
+2.54.0
+

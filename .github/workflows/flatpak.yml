@@ -151,6 +151,13 @@ jobs:
             > flatpak/version
           cat flatpak/version
 
+      - name: Take the newest Wine builds
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          [ ! -f flatpak/update-wine-sources.py ] ||
+            python3 flatpak/update-wine-sources.py flatpak/com.blackthorn.daoc.Launcher.yml
+
       - name: Generate npm offline sources
         run: |
           pip install --quiet \
@@ -186,7 +193,9 @@ jobs:
           cache-key: flatpak-builder-pr-test-${{ github.run_id }}
           upload-artifact: false
 
+      # As the release pipeline: a bundle for x86_64, the build repo for aarch64.
       - name: Bundle
+        if: matrix.arch == 'x86_64'
         working-directory: ${{ github.workspace }}
         run: |
           flatpak build-bundle --arch=${{ matrix.arch }} \
@@ -194,10 +203,18 @@ jobs:
             repo "$BUNDLE" "$APP_ID"
           ostree --repo=repo ls -R "app/$APP_ID/${{ matrix.arch }}/master" /files/lib/launcher/resources/native-game-tools
 
+      - name: Pack the build repository
+        if: matrix.arch != 'x86_64'
+        working-directory: ${{ github.workspace }}
+        run: |
+          du -sh repo
+          ostree --repo=repo ls -R "app/$APP_ID/${{ matrix.arch }}/master" /files/lib/launcher/resources/native-game-tools
+          tar -cf "repo-${{ matrix.arch }}.tar" repo
+
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
         with:
           name: blackthorn-launcher-flatpak-pr-test-${{ github.run_number }}-${{ matrix.arch }}
-          path: ${{ env.BUNDLE }}
+          path: ${{ matrix.arch == 'x86_64' && env.BUNDLE || format('repo-{0}.tar', matrix.arch) }}
           retention-days: 7
           if-no-files-found: error
