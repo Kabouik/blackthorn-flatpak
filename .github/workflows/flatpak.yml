@@ -159,7 +159,7 @@ jobs:
           git config user.email ci@localhost
           git fetch -q origin pull/1654/head pull/1655/head
           git merge --no-edit d3274ecf15a706c76efc42c99fe047c983909cf9
-          git merge --no-edit 216d819ef7db4c1b189a9b3488eb66c74e2f8a26
+          git merge --no-edit 641d707fba05329e05e87ad31e68f4ca6ab31d3b
           git log --oneline -8
 
       # Upstream carries its own copy of this directory; replace it rather than
