@@ -9,10 +9,10 @@ name: Build Flatpak
 #
 # Jobs:
 #   release — resolves the upstream tag and the packaging revision.
+#   native-game-tools — the Win32 helpers the launcher packages, built on Windows.
 #   build   — one job per architecture (x86_64 on ubuntu-22.04, aarch64 on
-#             ubuntu-24.04-arm, which also builds the arm64 in-game UI host from
-#             upstream's native sources); each uploads its .flatpak bundle as an
-#             artifact.
+#             ubuntu-24.04-arm), from upstream's own manifest at the tag; each
+#             uploads its .flatpak bundle as an artifact.
 #   publish — main branch only: imports both bundles into one OSTree repo, so
 #             the single published remote carries x86_64 and aarch64 and
 #             `flatpak install blackthorn com.blackthorn.daoc.Launcher` picks
@@ -114,9 +114,31 @@ jobs:
           echo "upstream_tag=$UPSTREAM_TAG" >> "$GITHUB_OUTPUT"
           echo "our_tag=$OUR_TAG" >> "$GITHUB_OUTPUT"
 
+  # The launcher packages Win32 binaries (the Wine game-launch helper and the
+  # stats panel); upstream's release pipeline builds them on Windows too.
+  native-game-tools:
+    name: Build native game tools (Win32)
+    needs: release
+    if: needs.release.outputs.skip != 'true'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: daoc-blackthorn/blackthorn
+          ref: ${{ needs.release.outputs.upstream_tag }}
+          token: ${{ secrets.LAUNCHER_TOKEN }}
+      - run: node apps/launcher/scripts/build-native-game-tools.mjs --include-wine-helper
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-native-game-tools
+          path: apps/launcher/build/native-game-tools/*
+          if-no-files-found: error
+
+  # Upstream's own manifest (apps/launcher/flatpak at the tag), as its release
+  # pipeline builds it; this repo's flatpak/ directory is no longer used.
   build:
     name: Build Flatpak (${{ matrix.arch }})
-    needs: release
+    needs: [release, native-game-tools]
     if: needs.release.outputs.skip != 'true'
     strategy:
       fail-fast: false
@@ -129,7 +151,7 @@ jobs:
             label: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # aarch64 also builds the CEF host and unpacks Hangover.
+    # aarch64 unpacks Hangover.
     timeout-minutes: ${{ matrix.arch == 'aarch64' && 180 || 60 }}
     env:
       UPSTREAM_TAG: ${{ needs.release.outputs.upstream_tag }}
@@ -147,136 +169,12 @@ jobs:
           token: ${{ secrets.LAUNCHER_TOKEN }}
           path: upstream
 
-      # Upstream carries its own copy of this directory; replace it rather than
-      # copying into it, so the build uses this repo's manifest.
-      - name: Overlay packaging files onto upstream source
-        run: |
-          rm -rf upstream/apps/launcher/flatpak
-          cp -r flatpak upstream/apps/launcher/flatpak
-
-      - name: Resolve CEF runtime version from CDN and patch manifest
-        env:
-          ARCH: ${{ matrix.arch }}
-          NEXT_TAG_TIME: ${{ needs.release.outputs.next_tag_time }}
-        run: |
-          python3 - upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml << 'PY'
-          import hashlib, json, os, re, sys, urllib.error, urllib.request
-          from pathlib import Path
-
-          yml_path = Path(sys.argv[1])
-          # The CDN answers 403 to urllib's default User-Agent.
-          UA = {"User-Agent": "blackthorn-flatpak-ci"}
-          CDN = "https://client.blackthorn-daoc.com/cef/linux-x64/"
-          cef = json.loads(urllib.request.urlopen(urllib.request.Request(
-              CDN + "manifest.json", headers=UA)).read())
-
-          # The CDN's manifest names only its latest runtime, which may be newer
-          # than the launcher tag built here. Older archives stay on the CDN, one
-          # per upstream release, uploaded minutes after its launcher tag. Take
-          # the newest one uploaded before the next launcher tag.
-          from email.utils import parsedate_to_datetime
-          from datetime import datetime
-          bound = os.environ.get("NEXT_TAG_TIME")
-          bound = datetime.fromisoformat(bound.replace("Z", "+00:00")) if bound else None
-          prefix, latest_n = cef["version"].rsplit(".", 1)
-          version = None
-          for n in range(int(latest_n), max(int(latest_n) - 50, -1), -1):
-              candidate = f"{prefix}.{n}"
-              try:
-                  head = urllib.request.urlopen(urllib.request.Request(
-                      CDN + f"btui-cef-linux-x64-{candidate}.zip", headers=UA, method="HEAD"))
-              except urllib.error.HTTPError as e:
-                  if e.code == 404:
-                      continue
-                  raise
-              if bound is None or parsedate_to_datetime(head.headers["Last-Modified"]) < bound:
-                  version = candidate
-                  break
-          if version is None:
-              sys.exit(f"::error::no CEF runtime on the CDN predates {bound}")
-          url = CDN + f"btui-cef-linux-x64-{version}.zip"
-
-          if version == cef["version"]:
-              sha256 = cef["sha256"]
-          else:
-              h = hashlib.sha256()
-              with urllib.request.urlopen(urllib.request.Request(url, headers=UA)) as r:
-                  for chunk in iter(lambda: r.read(1 << 20), b""):
-                      h.update(chunk)
-              sha256 = h.hexdigest()
-
-          # The versions go into the embedded manifest, which the launcher checks
-          # against its own; take them from the tag's protocol.h, as upstream's
-          # runtime packaging script does.
-          proto = Path("upstream/apps/launcher/native/btui-ingame/include/btui/protocol.h").read_text()
-          def constant(name):
-              return int(re.search(rf"\b{name}\s*=\s*(\d+)", proto).group(1))
-          cef["protocolVersion"] = constant("kVersion")
-          cef["registryVersion"] = constant("kRegistryVersion")
-
-          archive   = f"btui-cef-linux-x64-{version}.zip"
-          embedded  = json.dumps({
-              "version": version, "platform": "linux", "architecture": "x64",
-              "protocolVersion": cef["protocolVersion"],
-              "registryVersion": cef["registryVersion"],
-              "archiveUrl": url, "archiveFile": archive, "sha256": sha256,
-          })
-
-          # Use lambdas: re.sub interprets \n in plain replacement strings as a
-          # newline, which would corrupt the printf line in the YAML.
-          yml = yml_path.read_text()
-          yml = re.sub(r'cp btui-cef-linux-x64-[\d.]+\.zip',
-                       lambda _: f'cp {archive}', yml)
-          new_printf = f"printf '%s\\n' '{embedded}'"
-          yml = re.sub(r"printf '%s\\n' '\{[^']*\}'",
-                       lambda _: new_printf, yml)
-          yml = re.sub(
-              r'(url: https://client\.blackthorn-daoc\.com/cef/linux-x64/)btui-cef-linux-x64-[\d.]+\.zip',
-              lambda m: m.group(1) + archive, yml)
-          yml = re.sub(
-              r'(url: https://client\.blackthorn-daoc\.com/cef/linux-x64/btui-cef-linux-x64-[\d.]+\.zip\n\s+sha256: )[a-f0-9]{64}',
-              lambda m: m.group(1) + sha256, yml)
-          print(f"CEF {version} (protocol {cef['protocolVersion']}, registry {cef['registryVersion']})")
-
-          # We build the arm64 in-game UI runtime only until upstream publishes
-          # one; say so on every build once it does.
-          try:
-              urllib.request.urlopen(urllib.request.Request(
-                  "https://client.blackthorn-daoc.com/cef/linux-arm64/manifest.json",
-                  headers={"User-Agent": "blackthorn-flatpak-ci"}))
-              print("::warning::Upstream now publishes a linux-arm64 CEF runtime: "
-                    "fetch it instead of building module btui-cef-arm64.")
-          except urllib.error.HTTPError:
-              pass
-
-          # The rest is for aarch64 only, so that it can never fail the x86_64 build.
-          if os.environ["ARCH"] != "aarch64":
-              yml_path.write_text(yml)
-              sys.exit(0)
-
-          # aarch64 builds the in-game UI host themselves against the CEF
-          # version upstream pins in scripts/cef-dev.mjs; take that version's
-          # linuxarm64 minimal distribution and sha1 from the CEF builds index.
-          mjs = Path("upstream/apps/launcher/scripts/cef-dev.mjs").read_text()
-          m = re.search(r'const CEF_VERSION = "([^"]+)";', mjs)
-          if not m:
-              sys.exit("CEF_VERSION not found in scripts/cef-dev.mjs; update this step")
-          cef_version = m.group(1)
-          index = json.loads(urllib.request.urlopen(
-              "https://cef-builds.spotifycdn.com/index.json").read())
-          entry = next((f for v in index["linuxarm64"]["versions"]
-                        if v["cef_version"] == cef_version
-                        for f in v["files"] if f["type"] == "minimal"), None)
-          if entry is None:
-              sys.exit(f"no linuxarm64 minimal distribution for CEF {cef_version}")
-          yml, n = re.subn(
-              r'(url: https://cef-builds\.spotifycdn\.com/)cef_binary_[^\n]*_linuxarm64_minimal\.tar\.bz2(\n\s+sha1: )[a-f0-9]{40}',
-              lambda mm: mm.group(1) + entry["name"] + mm.group(2) + entry["sha1"], yml)
-          if n != 1:
-              sys.exit(f"expected one CEF linuxarm64 source in the manifest, patched {n}")
-          yml_path.write_text(yml)
-          print(f"CEF arm64 distribution {entry['name']} sha1 {entry['sha1']}")
-          PY
+      # The Win32 game-launch helper and stats panel the launcher packages.
+      - name: Download native game tools
+        uses: actions/download-artifact@v4
+        with:
+          name: launcher-native-game-tools
+          path: upstream/apps/launcher/build/native-game-tools
 
       - name: Stamp metainfo and --version with the versions
         run: |
@@ -356,12 +254,8 @@ jobs:
           echo "== Hangover"; ostree --repo=repo ls "$REF" /files/wine/bin
           ostree --repo=repo ls "$REF" /files/wine/lib/wine/aarch64-windows | grep -E 'wowbox64|wow64fex|arm64ecfex'
           echo "== koffi"; ostree --repo=repo ls -R "$REF" /files/lib/launcher/resources/app.asar.unpacked | grep -i 'koffi.*\.node'
-          echo "== CEF (our arm64 runtime)"; ostree --repo=repo ls "$REF" /files/lib/launcher/resources/cef-runtime
-          ostree --repo=repo cat "$REF" /files/lib/launcher/resources/cef-runtime/manifest.json
-          ostree --repo=repo checkout --user-mode --subpath=/files/lib/launcher/resources/cef-runtime "$REF" cef-runtime
-          unzip -l cef-runtime/btui-cef-linux-arm64-*.zip | grep -E 'btui_|libcef.so|resources.pak|files$'
-          unzip -p cef-runtime/btui-cef-linux-arm64-*.zip btui_cef_host.bin > host.bin && file host.bin
-          unzip -p cef-runtime/btui-cef-linux-arm64-*.zip btui_cef_host
+          echo "== native game tools"; ostree --repo=repo ls "$REF" /files/lib/launcher/resources/native-game-tools
+          echo "== surface writer"; ostree --repo=repo ls "$REF" /files/lib/launcher/resources/surface-writer
           echo "== launcher binary"
           ostree --repo=repo checkout --user-mode --subpath=/files/lib/launcher/blackthorn-launcher "$REF" launcher-bin
           file launcher-bin/*
