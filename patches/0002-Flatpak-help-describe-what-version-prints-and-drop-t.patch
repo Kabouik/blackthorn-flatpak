@@ -1,0 +1,50 @@
+From 8a42bea4e7c0d38334dc715fa79cfa4b468c406b Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Sun, 6 Dec 2026 15:39:27 +0100
+Subject: [PATCH 2/3] Flatpak --help: describe what --version prints and drop
+ the CEF host settings
+
+---
+ apps/launcher/flatpak/blackthorn-launcher.sh | 12 ++++--------
+ 1 file changed, 4 insertions(+), 8 deletions(-)
+
+diff --git a/apps/launcher/flatpak/blackthorn-launcher.sh b/apps/launcher/flatpak/blackthorn-launcher.sh
+index 713dd6e71..45494c402 100755
+--- a/apps/launcher/flatpak/blackthorn-launcher.sh
++++ b/apps/launcher/flatpak/blackthorn-launcher.sh
+@@ -12,9 +12,9 @@ EOF
+                    game while it loads or freeze its 3D view.
+ EOF
+   cat <<'EOF'
+-  --version        Print the launcher version, the Flatpak release and its
+-                   commit, the in-game UI runtime and its registry version,
+-                   and the Wine build.
++  --version        Print the launcher version, the Flatpak release, the
++                   launcher source and release pipeline commits, and the
++                   Wine build.
+   --help           Print this help.
+ 
+ Other Chromium switches are passed to the launcher as given.
+@@ -36,8 +36,6 @@ EOF
+                              or libwow64fex.dll (FEX).
+   BLACKTHORN_GAME_CPUS=LIST  CPUs for the game (taskset list, or "all");
+                              default: the fastest cores.
+-  BLACKTHORN_UI_CPUS=LIST    CPUs for the in-game UI host; default: the slowest cores.
+-  BLACKTHORN_CEF_HOST_ARGS   Extra arguments for the in-game UI host.
+ EOF
+ }
+ 
+@@ -73,9 +71,7 @@ mkdir -p "${XDG_CONFIG_HOME}/com.blackthorn"
+ LOG_DIR="${XDG_CACHE_HOME}/blackthorn"
+ mkdir -p "$LOG_DIR"
+ 
+-# aarch64: Wine is Hangover (see the hangover module in the manifest); the
+-# in-game UI host is the linux-arm64 runtime's native build, which needs
+-# nothing from here.
++# aarch64: Wine is Hangover (see the hangover module in the manifest).
+ if [ "$(uname -m)" = aarch64 ]; then
+   # 32-bit x86 backend inside Hangover: wowbox64.dll (Box64, measured faster
+   # for this game) or libwow64fex.dll (FEX). A HODLL set by the user wins.
+-- 
+2.54.0
+

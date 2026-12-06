@@ -1,0 +1,117 @@
+From 9d61b1e704c7e1994df40d2ca92baee67aca3ffe Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Sun, 6 Dec 2026 15:40:39 +0100
+Subject: [PATCH 3/3] Debug: BTUI_INPUT_DEBUG=1 logs BTUI surface sizes and
+ where clicks land
+
+---
+ .../electron/offscreen-surface-host.ts        | 46 +++++++++++++++++++
+ 1 file changed, 46 insertions(+)
+
+diff --git a/apps/launcher/electron/offscreen-surface-host.ts b/apps/launcher/electron/offscreen-surface-host.ts
+index bed185294..b23804743 100644
+--- a/apps/launcher/electron/offscreen-surface-host.ts
++++ b/apps/launcher/electron/offscreen-surface-host.ts
+@@ -8,6 +8,10 @@ import { performance } from "node:perf_hooks";
+ 
+ const CHANNEL = "btui-offscreen-host";
+ const FRAME_RATE = 120;
++// BTUI_INPUT_DEBUG=1 logs surface sizes and where each click lands.
++const INPUT_DEBUG = process.env.BTUI_INPUT_DEBUG === "1";
++// Each page logs where its clicks land, in its own CSS pixels.
++const PAGE_INPUT_DEBUG = `document.addEventListener("mousedown",(e)=>{const t=e.target;console.warn("[input debug] page mousedown",JSON.stringify({client:[e.clientX,e.clientY],screen:[e.screenX,e.screenY],dpr:devicePixelRatio,inner:[innerWidth,innerHeight],visual:visualViewport&&[visualViewport.width,visualViewport.height,visualViewport.scale],target:t&&(t.tagName+(t.id?"#"+t.id:"")+(typeof t.className==="string"&&t.className?"."+t.className.trim().split(/\\s+/).slice(0,3).join("."):""))}))},true)`;
+ 
+ export interface OffscreenWindowRequest {
+   key: string;
+@@ -352,6 +356,7 @@ interface OffscreenWindow {
+   awaitNextAt: number;
+   pendingExtraData?: string;
+   toldVisibleWindows: string;
++  debugPaintSize?: string;
+ }
+ 
+ /**
+@@ -1244,11 +1249,23 @@ export class OffscreenSurfaceHost {
+         if (this.stateBuffer[5]! > 0 && this.stateBuffer[6]! > 0)
+           [width, height] = [this.stateBuffer[5]!, this.stateBuffer[6]!];
+       }
++      const fromGame = width > 0 && height > 0;
+       if (!width || !height) {
+         const display = screen.getPrimaryDisplay();
+         width = Math.round(display.size.width * display.scaleFactor);
+         height = Math.round(display.size.height * display.scaleFactor);
+       }
++      if (INPUT_DEBUG) {
++        const display = screen.getPrimaryDisplay();
++        this.logger.info("[input debug] overlay size", {
++          key: request.key,
++          width,
++          height,
++          from: fromGame ? "game viewport" : "display",
++          displaySize: display.size,
++          displayScaleFactor: display.scaleFactor,
++        });
++      }
+       request = {
+         ...request,
+         width: Math.min(3840, Math.max(640, width)),
+@@ -1390,6 +1407,8 @@ export class OffscreenSurfaceHost {
+         this.logger.warn("[BTUI page]", request.key, details.message);
+     });
+     contents.on("did-finish-load", () => {
++      if (INPUT_DEBUG)
++        void contents.executeJavaScript(PAGE_INPUT_DEBUG).catch(() => undefined);
+       contents.send(`${CHANNEL}-zoom`, window.scale);
+       window.toldVisible = undefined;
+       window.toldGeometry = "";
+@@ -1483,6 +1502,16 @@ export class OffscreenSurfaceHost {
+       // texture and an empty image. It is not a frame: publishing it would
+       // throw away the frame held for the game.
+       if (width === 0 || height === 0) return;
++      if (INPUT_DEBUG && window.debugPaintSize !== `${width}x${height}`) {
++        window.debugPaintSize = `${width}x${height}`;
++        this.logger.info("[input debug] paint size", {
++          key: request.key,
++          paint: window.debugPaintSize,
++          physical: `${window.physicalWidth}x${window.physicalHeight}`,
++          logical: `${window.logicalWidth}x${window.logicalHeight}`,
++          scale: window.scale,
++        });
++      }
+       // Software OSR can emit an opaque white frame during startup even
+       // when the page canvas is transparent. HUD surfaces never paint a
+       // solid white canvas. Keep their previous frame and request a repaint.
+@@ -1837,6 +1866,13 @@ export class OffscreenSurfaceHost {
+ 
+     const geometry = `{x:${x},y:${y},width:${window.physicalWidth},height:${window.physicalHeight},viewportWidth:${viewportWidth},viewportHeight:${viewportHeight}}`;
+     if (geometry !== window.toldGeometry) {
++      if (INPUT_DEBUG)
++        this.logger.info("[input debug] geometry", {
++          key: window.key,
++          geometry,
++          logical: `${window.logicalWidth}x${window.logicalHeight}`,
++          scale: window.scale,
++        });
+       window.toldGeometry = geometry;
+       void contents
+         .executeJavaScript(
+@@ -2125,6 +2161,16 @@ export class OffscreenSurfaceHost {
+         break;
+       case "mouseDown":
+       case "mouseUp":
++        if (INPUT_DEBUG && kind === "mouseDown")
++          this.logger.info("[input debug] host mousedown", {
++            key: window.key,
++            at: [x, y],
++            geometry: window.toldGeometry,
++            physical: `${window.physicalWidth}x${window.physicalHeight}`,
++            logical: `${window.logicalWidth}x${window.logicalHeight}`,
++            scale: window.scale,
++            painted: `${window.paintedWidth}x${window.paintedHeight}`,
++          });
+         contents.sendInputEvent({
+           type: kind,
+           x: x!,
+-- 
+2.54.0
+
