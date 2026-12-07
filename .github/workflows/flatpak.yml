@@ -178,11 +178,16 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder appstream ostree xvfb
           sudo flatpak remote-add --system --if-not-exists flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
+          # The versions the manifest asks for.
+          manifest=flatpak/com.blackthorn.daoc.Launcher.yml
+          runtime=$(sed -n "s/^runtime-version: *'\{0,1\}\([^']*\)'\{0,1\}$/\1/p" $manifest)
+          node=$(sed -n 's/^ *- org\.freedesktop\.Sdk\.Extension\.\(node[0-9]*\)$/\1/p' $manifest)
+          echo "runtime $runtime, $node"
           sudo flatpak install --system -y --noninteractive \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08 \
-            org.freedesktop.Sdk.Extension.node20//24.08 \
-            org.electronjs.Electron2.BaseApp//24.08
+            org.freedesktop.Platform//$runtime \
+            org.freedesktop.Sdk//$runtime \
+            org.freedesktop.Sdk.Extension.$node//$runtime \
+            org.electronjs.Electron2.BaseApp//$runtime
 
       - name: Build Flatpak
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
