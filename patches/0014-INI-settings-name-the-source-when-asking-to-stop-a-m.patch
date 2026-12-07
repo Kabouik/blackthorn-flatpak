@@ -1,0 +1,90 @@
+From 5be44651453b3144f7174d4a1a913cf0e550668f Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Tue, 8 Dec 2026 00:04:59 +0100
+Subject: [PATCH 14/14] INI settings: name the source when asking to stop a
+ match; titles in game confirmations
+
+---
+ apps/launcher/src/settings/iniCopyPanel.tsx | 44 ++++++++++-----------
+ 1 file changed, 22 insertions(+), 22 deletions(-)
+
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index fb8f0bae7..a680ad704 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -194,6 +194,13 @@ function storeChoices(choices: string[]): void {
+   }
+ }
+ 
++/** A yes/no question; the in-game window has no title, so it leads the text. */
++async function askFirst(title: string, message: string): Promise<boolean> {
++  return isCefInGame
++    ? window.confirm(`${title}\n\n${message}`)
++    : await confirm(message, { title, kind: "warning" });
++}
++
+ function sameName(a: string, b: string): boolean {
+   return a.toLowerCase() === b.toLowerCase();
+ }
+@@ -470,14 +477,12 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     const message = sync
+       ? `Share ${what} between ${sourceLabel} and all ${chosenTargets.length} chosen characters? Their current settings are saved first and can be restored.`
+       : `Copy ${what} from ${sourceLabel} to all ${chosenTargets.length} chosen characters? Their current settings are saved first and can be restored.`;
+-    return isCefInGame
+-      ? window.confirm(message)
+-      : await confirm(message, {
+-          title: sync
+-            ? `Keep ${chosenTargets.length + 1} characters in sync?`
+-            : `Copy to ${chosenTargets.length} characters?`,
+-          kind: "warning",
+-        });
++    return askFirst(
++      sync
++        ? `Keep ${chosenTargets.length + 1} characters in sync?`
++        : `Copy to ${chosenTargets.length} characters?`,
++      message,
++    );
+   };
+ 
+   const copy = async () => {
+@@ -1085,14 +1090,9 @@ function QuickbarMatches({
+   if (matched.length === 0 && !liveCharacter) return null;
+ 
+   const stop = async (match: QuickbarMatch) => {
++    const title = `Stop matching ${match.character}'s quickbars to level${match.from ? ` based on ${match.from}` : ""}?`;
+     const message = `${match.character}'s quickbars stay as they are now. Skills it learns later are no longer put on them. To match again, copy the quickbars again with the match turned on.`;
+-    const ok = isCefInGame
+-      ? window.confirm(message)
+-      : await confirm(message, {
+-          title: `Stop matching ${match.character}'s quickbars to level?`,
+-          kind: "warning",
+-        });
+-    if (!ok) return;
++    if (!(await askFirst(title, message))) return;
+     await run(async () => {
+       await invoke("stop_quickbar_match", { character: match.character });
+       setLines([
+@@ -1306,13 +1306,13 @@ function EarlierVersions({
+     const target = applyTo ?? character;
+     if (applyTo) {
+       const message = `${applyTo}'s current settings are replaced by ${character}'s from ${dateTime(version.savedAtMs)}. They are saved first and can be restored here.`;
+-      const ok = isCefInGame
+-        ? window.confirm(message)
+-        : await confirm(message, {
+-            title: `Apply ${character}'s settings to ${applyTo}?`,
+-            kind: "warning",
+-          });
+-      if (!ok) return;
++      if (
++        !(await askFirst(
++          `Apply ${character}'s settings to ${applyTo}?`,
++          message,
++        ))
++      )
++        return;
+     }
+     await run(async () => {
+       const sections =
+-- 
+2.54.0
+
