@@ -1,0 +1,56 @@
+From bbfea940a1f63453fb799739887fcb991b995f24 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Tue, 8 Dec 2026 00:21:38 +0100
+Subject: [PATCH 16/16] INI settings: the history list opens wide enough for
+ its dates and differences
+
+---
+ apps/launcher/src/settings/iniCopyPanel.tsx | 1 +
+ apps/launcher/src/settings/selectField.tsx  | 5 ++++-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 26917ad40..472aadcc9 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -771,6 +771,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+                 {source && source.kind !== "snapshot" && (
+                   <SettingsSelect
+                     className="w-64"
++                    listWidth={460}
+                     ariaLabel="Saved version to copy from"
+                     value={source.kind === "history" ? source.version : ""}
+                     options={versionOptions}
+diff --git a/apps/launcher/src/settings/selectField.tsx b/apps/launcher/src/settings/selectField.tsx
+index e72bcd30e..b30295a8a 100644
+--- a/apps/launcher/src/settings/selectField.tsx
++++ b/apps/launcher/src/settings/selectField.tsx
+@@ -16,6 +16,8 @@ export interface SettingsSelectProps {
+   onChange: (value: string) => void;
+   ariaLabel: string;
+   className?: string;
++  /** The open list's width in px, when its labels are longer than the field. */
++  listWidth?: number;
+ }
+ 
+ /** Tall enough to be worth opening downwards into. */
+@@ -35,6 +37,7 @@ export function SettingsSelectField({
+   onChange,
+   ariaLabel,
+   className,
++  listWidth,
+   triggerClassName,
+   listClassName,
+   optionClassName,
+@@ -56,7 +59,7 @@ export function SettingsSelectField({
+     onClose: close,
+     triggerRef,
+     popupRef: listRef,
+-    width: "trigger",
++    width: listWidth ?? "trigger",
+     maxHeight: MAX_LIST_HEIGHT,
+     minDropSpace: MIN_DROP_SPACE,
+   });
+-- 
+2.54.0
+

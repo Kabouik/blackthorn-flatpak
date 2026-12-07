@@ -1,7 +1,7 @@
-From 037b4411e4135f5212015c034875dd2034f5b052 Mon Sep 17 00:00:00 2001
+From f5a2d4756cb6217bd607ac22eb5b3feff072dd0a Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 23:51:24 +0100
-Subject: [PATCH 12/15] INI settings: Current, Preset or History as source;
+Subject: [PATCH 12/16] INI settings: Current, Preset or History as source;
  confirm before stopping a match; drop old matches; stop once every skill is
  learned
 
