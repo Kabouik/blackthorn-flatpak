@@ -1,7 +1,7 @@
-From dfdb144576d422aac6630222e06a3f026fb20309 Mon Sep 17 00:00:00 2001
+From 160d84d9313f21b49c86cb814d4af504b6d7c523 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Sun, 6 Dec 2026 18:25:36 +0100
-Subject: [PATCH 09/12] Launcher README: the Flatpak installs from the
+Subject: [PATCH 09/13] Launcher README: the Flatpak installs from the
  repository only
 
 ---
