@@ -1,7 +1,7 @@
-From f51441e29d0ac72db83bff6cc90e6a68e1684275 Mon Sep 17 00:00:00 2001
+From 41e4b2a5de6b52a871333639e86af2f765bd958e Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 01:52:39 +0100
-Subject: [PATCH 10/14] Flatpak: Proton's Wine keeps the Windows user profile
+Subject: [PATCH 10/15] Flatpak: Proton's Wine keeps the Windows user profile
  of existing prefixes
 
 ---

@@ -1,0 +1,405 @@
+From 6a5ba169e8e862bc5bf3d582239e07a1c31b2373 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Tue, 8 Dec 2026 00:13:11 +0100
+Subject: [PATCH 15/15] INI settings: History as the third Copy from choice
+ (Latest first); Earlier versions section removed
+
+---
+ apps/launcher/node-src/integration.ts       |   3 +-
+ apps/launcher/src/settings/iniCopyPanel.tsx | 260 ++++++--------------
+ 2 files changed, 71 insertions(+), 192 deletions(-)
+
+diff --git a/apps/launcher/node-src/integration.ts b/apps/launcher/node-src/integration.ts
+index e63c28b88..3306083a4 100644
+--- a/apps/launcher/node-src/integration.ts
++++ b/apps/launcher/node-src/integration.ts
+@@ -764,7 +764,8 @@ export function createLauncherServiceHandlers(
+         )
+       ).map((reference) => ({
+         character: reference.character,
+-        from: reference.from ?? null,
++        // References without one are dropped when they are read.
++        from: reference.from ?? "",
+         toLearn: skillsToLearn(reference),
+       }));
+       return {
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 7601b0930..26917ad40 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -25,7 +25,8 @@ import {
+  *   undone.
+  * - Keep in sync: a group of characters that share those settings from now
+  *   on; the launcher shares a change each time the game saves a member.
+- * - Earlier versions: every save is kept, so a UI the game reset comes back.
++ * - History: every save is kept, so a UI the game reset comes back; any part
++ *   of an earlier version can be copied back, or to other characters.
+  * - Share codes: one line of text that gives a friend the same layout.
+  */
+ 
+@@ -73,7 +74,7 @@ export interface IniShareGroup {
+ /** A character whose copied quickbars are matched to its level. */
+ export interface QuickbarMatch {
+   character: string;
+-  from: string | null;
++  from: string;
+   toLearn: number;
+ }
+ 
+@@ -170,7 +171,6 @@ export function settingChoices(sourceSections: string[]): SettingChoice[] {
+ const DEFAULT_CHOICES = INI_SETTING_GROUPS.filter((g) => g.on).map((g) => g.id);
+ const CHOICES_KEY = "bt.iniCopy.choices";
+ const TARGETS_SHOWN = 45;
+-const VERSIONS_SHOWN = 6;
+ const RECENT_COPIES_SHOWN = 5;
+ 
+ function readStoredChoices(): string[] {
+@@ -354,6 +354,8 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     name: string;
+     value: string;
+   } | null>(null);
++  // The saved versions of the character chosen under Copy from.
++  const [versions, setVersions] = useState<IniHistoryVersion[] | null>(null);
+   const [matchLevel, setMatchLevel] = useState(false);
+   // Set by "All": copying to every character asks first.
+   const [pickedAll, setPickedAll] = useState(false);
+@@ -386,15 +388,35 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     if (first) setSource({ kind: "character", name: first.name });
+   }, [state, source, liveCharacter]);
+ 
++  const versionsOf = source && source.kind !== "snapshot" ? source.name : "";
++  useEffect(() => {
++    setVersions(null);
++    if (!versionsOf) return;
++    let current = true;
++    invoke<IniHistoryVersion[]>("list_ini_history", { character: versionsOf })
++      .catch(() => [] as IniHistoryVersion[])
++      .then((list) => {
++        if (current) setVersions(list);
++      });
++    return () => {
++      current = false;
++    };
++  }, [versionsOf]);
++  const sourceVersion =
++    source?.kind === "history"
++      ? versions?.find((v) => v.id === source.version)
++      : undefined;
++
+   const sourceSections = useMemo(() => {
+     if (!state || !source) return [];
++    if (source.kind === "history") return sourceVersion?.sections ?? [];
+     if (source.kind === "character")
+       return (
+         state.characters.find((c) => sameName(c.name, source.name))?.sections ??
+         []
+       );
+     return state.snapshots.find((s) => s.name === source.name)?.sections ?? [];
+-  }, [state, source]);
++  }, [state, source, sourceVersion]);
+ 
+   const sourceFingerprints = useMemo<Record<string, string>>(() => {
+     if (!state || !source || source.kind === "history") return {};
+@@ -421,7 +443,9 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     ? ""
+     : source.kind === "character"
+       ? source.name
+-      : `the preset "${state?.snapshots.find((s) => s.name === source.name)?.displayName ?? "preset"}"`;
++      : source.kind === "history"
++        ? `${source.name}'s settings from ${sourceVersion ? dateTime(sourceVersion.savedAtMs) : "earlier"}`
++        : `the preset "${state?.snapshots.find((s) => s.name === source.name)?.displayName ?? "preset"}"`;
+ 
+   const groupOf = (name: string) =>
+     state?.groups.find((g) => g.members.some((m) => sameName(m, name)));
+@@ -662,6 +686,18 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         (c) => state.liveCharacter && sameName(c.name, state.liveCharacter),
+       ) ?? state.characters[0]
+     )?.name;
++  // Latest is the character's settings as they are now.
++  const versionOptions = [
++    { value: "", label: "Latest" },
++    ...(versions ?? []).map((v) => ({
++      value: v.id,
++      label: `${dateTime(v.savedAtMs)} · ${
++        v.differs.length === 0
++          ? "same as latest"
++          : `differs: ${listNames(sectionLabels(v.differs)).toLowerCase()}`
++      }`,
++    })),
++  ];
+   const chooseKind = (kind: string) => {
+     const name = defaultCharacter();
+     if (kind === "snapshot" && state.snapshots[0])
+@@ -670,8 +706,20 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+       setSource({ kind: "character", name });
+   };
+   const chooseName = (name: string) => {
+-    if (source?.kind === "character" || source?.kind === "snapshot")
+-      setSource({ kind: source.kind, name });
++    if (!source) return;
++    setSource(
++      source.kind === "snapshot"
++        ? { kind: "snapshot", name }
++        : { kind: "character", name },
++    );
++  };
++  const chooseVersion = (version: string) => {
++    if (!source || source.kind === "snapshot") return;
++    setSource(
++      version
++        ? { kind: "history", name: source.name, version }
++        : { kind: "character", name: source.name },
++    );
+   };
+ 
+   const matched = state.matched ?? [];
+@@ -708,8 +756,8 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+               <div className="flex flex-wrap justify-end gap-2">
+                 <SettingsSelect
+                   className="w-40"
+-                  ariaLabel="Copy from a character as it is now or a preset"
+-                  value={source?.kind ?? "character"}
++                  ariaLabel="Copy from a character or a preset"
++                  value={source?.kind === "snapshot" ? "snapshot" : "character"}
+                   options={kindOptions}
+                   onChange={chooseKind}
+                 />
+@@ -720,6 +768,15 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+                   options={nameOptions}
+                   onChange={chooseName}
+                 />
++                {source && source.kind !== "snapshot" && (
++                  <SettingsSelect
++                    className="w-64"
++                    ariaLabel="Saved version to copy from"
++                    value={source.kind === "history" ? source.version : ""}
++                    options={versionOptions}
++                    onChange={chooseVersion}
++                  />
++                )}
+               </div>
+             }
+           />
+@@ -900,16 +957,6 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         refresh={refresh}
+       />
+ 
+-      <EarlierVersions
+-        characters={state.characters}
+-        liveCharacter={liveCharacter}
+-        busy={busy}
+-        run={run}
+-        setLines={setLines}
+-        refresh={refresh}
+-        groupOf={groupOf}
+-      />
+-
+       <ShareCodeImport
+         busy={busy}
+         run={run}
+@@ -1090,7 +1137,7 @@ function QuickbarMatches({
+   if (matched.length === 0 && !liveCharacter) return null;
+ 
+   const stop = async (match: QuickbarMatch) => {
+-    const title = `Stop matching ${match.character}'s quickbars to level${match.from ? ` based on ${match.from}` : ""}?`;
++    const title = `Stop matching ${match.character}'s quickbars to level based on ${match.from}?`;
+     const message = `${match.character}'s quickbars stay as they are now. Skills it learns later are no longer put on them. To match again, copy the quickbars again with the match turned on.`;
+     if (!(await askFirst(title, message))) return;
+     await run(async () => {
+@@ -1107,7 +1154,7 @@ function QuickbarMatches({
+ 
+   const describe = (match: QuickbarMatch) =>
+     [
+-      match.from ? `From ${match.from}` : null,
++      `From ${match.from}`,
+       match.toLearn > 0
+         ? `${match.toLearn} skill${match.toLearn === 1 ? "" : "s"} to learn`
+         : "all learned",
+@@ -1226,7 +1273,7 @@ function SharedGroups({
+           {group.held &&
+             (!group.lastSync || group.held.atMs >= group.lastSync.atMs) && (
+               <SettingsText tone="danger">
+-                {`${group.held.from}'s ${listNames(sectionLabels(group.held.sections)).toLowerCase()} looked reset by the game ${relativeTime(group.held.atMs)}, so the others kept theirs. Restore ${group.held.from}'s under Earlier versions.`}
++                {`${group.held.from}'s ${listNames(sectionLabels(group.held.sections)).toLowerCase()} looked reset by the game ${relativeTime(group.held.atMs)}, so the others kept theirs. Copy ${group.held.from}'s back from an earlier version under Copy from.`}
+               </SettingsText>
+             )}
+         </div>
+@@ -1253,175 +1300,6 @@ function SharedGroups({
+   );
+ }
+ 
+-function EarlierVersions({
+-  characters,
+-  liveCharacter,
+-  busy,
+-  run,
+-  setLines,
+-  refresh,
+-  groupOf,
+-}: SectionProps & {
+-  characters: IniCharacterEntry[];
+-  liveCharacter: string;
+-  groupOf: (name: string) => IniShareGroup | undefined;
+-}) {
+-  const [character, setCharacter] = useState("");
+-  const [versions, setVersions] = useState<IniHistoryVersion[] | null>(null);
+-  const [showAll, setShowAll] = useState(false);
+-  // Collapsed until asked for: the list is long.
+-  const [open, setOpen] = useState(false);
+-  const live = characters.find(
+-    (c) => liveCharacter && sameName(c.name, liveCharacter),
+-  )?.name;
+-
+-  useEffect(() => {
+-    if (character || characters.length === 0) return;
+-    setCharacter(live ?? characters[0].name);
+-  }, [characters, character, live]);
+-
+-  const load = useCallback(async () => {
+-    if (!character || !open) return;
+-    try {
+-      setVersions(
+-        await invoke<IniHistoryVersion[]>("list_ini_history", { character }),
+-      );
+-    } catch {
+-      setVersions([]);
+-    }
+-  }, [character, open]);
+-
+-  useEffect(() => {
+-    setVersions(null);
+-    setShowAll(false);
+-    void load();
+-  }, [load]);
+-
+-  // Another character's version is only ever put on the logged-in one.
+-  const applyTo = live && !sameName(live, character) ? live : null;
+-
+-  if (characters.length === 0) return null;
+-
+-  const restore = async (version: IniHistoryVersion) => {
+-    const target = applyTo ?? character;
+-    if (applyTo) {
+-      const message = `${applyTo}'s current settings are replaced by ${character}'s from ${dateTime(version.savedAtMs)}. They are saved first and can be restored here.`;
+-      if (
+-        !(await askFirst(
+-          `Apply ${character}'s settings to ${applyTo}?`,
+-          message,
+-        ))
+-      )
+-        return;
+-    }
+-    await run(async () => {
+-      const sections =
+-        !applyTo && version.differs.length > 0
+-          ? version.differs
+-          : version.sections;
+-      const result = await invoke<IniCopyResult>("copy_ini_settings", {
+-        source: { kind: "history", name: character, version: version.id },
+-        sections,
+-        targets: [target],
+-        liveCharacter: liveCharacter || undefined,
+-      });
+-      const group = groupOf(target);
+-      setLines([
+-        ...describeCopyResult(
+-          result,
+-          `${character}'s settings from ${dateTime(version.savedAtMs)}`,
+-        ),
+-        ...(group
+-          ? [
+-              {
+-                tone: "muted" as const,
+-                text: `${target} shares settings with ${listNames(group.members.filter((m) => !sameName(m, target)))}; they get these too when ${target} next logs out.`,
+-              },
+-            ]
+-          : []),
+-      ]);
+-      await refresh();
+-      await load();
+-    });
+-  };
+-
+-  const list = versions ?? [];
+-  const shown = showAll ? list : list.slice(0, VERSIONS_SHOWN);
+-
+-  return (
+-    <>
+-      <SettingsSectionLabel>Earlier versions</SettingsSectionLabel>
+-      <SettingRow
+-        title="Restore earlier settings"
+-        description="Kept each time the game saves a character, in case your UI was reset or a change went wrong."
+-        control={
+-          <SettingsButton onClick={() => setOpen(!open)}>
+-            {open ? "Hide" : "Show"}
+-          </SettingsButton>
+-        }
+-      />
+-      {open && (
+-        <>
+-          <SettingRow
+-            title="Character"
+-            control={
+-              <SettingsSelect
+-                className="w-60"
+-                ariaLabel="Earlier versions of"
+-                value={character}
+-                options={characters.map((c) => ({
+-                  value: c.name,
+-                  label:
+-                    live && sameName(c.name, live)
+-                      ? `${c.name} (logged in)`
+-                      : c.name,
+-                }))}
+-                onChange={setCharacter}
+-              />
+-            }
+-          />
+-          {versions === null ? (
+-            <SettingsEmptyState>Reading saved versions…</SettingsEmptyState>
+-          ) : list.length === 0 ? (
+-            <SettingsEmptyState>
+-              No earlier versions of {character} yet. One is kept each time the
+-              game saves this character.
+-            </SettingsEmptyState>
+-          ) : (
+-            shown.map((version, index) => {
+-              const same = !applyTo && version.differs.length === 0;
+-              return (
+-                <SettingsListItem
+-                  key={version.id}
+-                  title={`${dateTime(version.savedAtMs)}${index === 0 && version.differs.length === 0 ? " · current" : ""}`}
+-                  description={`${relativeTime(version.savedAtMs)} · ${
+-                    version.differs.length === 0
+-                      ? "same as now"
+-                      : `different: ${listNames(sectionLabels(version.differs)).toLowerCase()}`
+-                  }`}
+-                  control={
+-                    <SettingsButton
+-                      disabled={busy || same}
+-                      onClick={() => void restore(version)}
+-                    >
+-                      {applyTo ? `Apply to ${applyTo}` : "Restore"}
+-                    </SettingsButton>
+-                  }
+-                />
+-              );
+-            })
+-          )}
+-          {list.length > shown.length && (
+-            <SettingsButton disabled={busy} onClick={() => setShowAll(true)}>
+-              Show all {list.length}
+-            </SettingsButton>
+-          )}
+-        </>
+-      )}
+-    </>
+-  );
+-}
+-
+ function ShareCodeImport({
+   busy,
+   run,
+-- 
+2.54.0
+
