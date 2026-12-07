@@ -1,4 +1,4 @@
-From d9399417259c75410e0cd3d2f577221e780247cf Mon Sep 17 00:00:00 2001
+From 533443e51576dd4c50c227a7028442f9b45ee420 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Sun, 6 Dec 2026 18:02:34 +0100
 Subject: [PATCH 08/14] Flatpak: Kron4ek's WoW64 Proton Wine on x86_64

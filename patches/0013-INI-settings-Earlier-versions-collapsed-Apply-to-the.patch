@@ -1,4 +1,4 @@
-From 98bd74ba1a0b2cbaa8f84d165253cc51c4ec6372 Mon Sep 17 00:00:00 2001
+From 0745370061a118c7d7ad5426c319e62acf7597a3 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 00:03:18 +0100
 Subject: [PATCH 13/14] INI settings: Earlier versions collapsed, Apply to the

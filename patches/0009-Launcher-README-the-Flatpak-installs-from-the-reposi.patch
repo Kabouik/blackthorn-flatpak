@@ -1,4 +1,4 @@
-From 5183c1b8ebbd0b38eef63281520a541c147def12 Mon Sep 17 00:00:00 2001
+From d432a2e67b0cdeb09cafaa72754033eda0e1b8a2 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Sun, 6 Dec 2026 18:25:36 +0100
 Subject: [PATCH 09/14] Launcher README: the Flatpak installs from the

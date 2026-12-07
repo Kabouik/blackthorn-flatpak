@@ -1,4 +1,4 @@
-From 016464f0aa7d5a7f2227e0424284037e31b6506b Mon Sep 17 00:00:00 2001
+From 5005455f79a1f5bdde410ee2ee03612143868ffe Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 20:36:26 +0100
 Subject: [PATCH 11/14] Flatpak: move to the 26.08 runtime and Node 24
