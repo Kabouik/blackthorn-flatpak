@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       bridge:
-        description: 'Build the BTUI game bridge DLL (run with BTUI_CEF_DEV_BRIDGE=/tmp/btui_game_bridge.dll)'
+        description: 'Build the BTUI game bridge DLL (run with BTUI_DEV_BRIDGE=/tmp/btui_game_bridge.dll)'
         type: boolean
         default: false
 
