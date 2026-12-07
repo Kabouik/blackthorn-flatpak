@@ -1,0 +1,60 @@
+From 1053dce98281ef704031f2065045a8c72832827b Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Mon, 7 Dec 2026 01:52:39 +0100
+Subject: [PATCH 10/12] Flatpak: Proton's Wine keeps the Windows user profile
+ of existing prefixes
+
+---
+ .../flatpak/com.blackthorn.daoc.Launcher.yml     |  5 +++++
+ apps/launcher/flatpak/x86_64/wine.sh             | 16 ++++++++++++++++
+ 2 files changed, 21 insertions(+)
+ create mode 100644 apps/launcher/flatpak/x86_64/wine.sh
+
+diff --git a/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml b/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
+index dd0cd8315..214d314b6 100644
+--- a/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
++++ b/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
+@@ -107,6 +107,9 @@ modules:
+       - install -d /app/lib/i386-linux-gnu/GL
+       # Convenience wrapper so users can run: flatpak run --command=winecfg ...
+       - install -Dm755 winecfg.sh /app/bin/winecfg
++      # Keeps the Windows user profile of prefixes made by another Wine (x86_64/wine.sh).
++      - mv /app/wine/bin/wine /app/wine/bin/wine.kron4ek
++      - install -Dm755 wine.sh /app/wine/bin/wine
+       # For --version, from the archive's name.
+       - |
+         v=$(ls wine-*-amd64-wow64.tar.xz | sed 's/^wine-//; s/-amd64-wow64.tar.xz$//')
+@@ -116,6 +119,8 @@ modules:
+       - type: file
+         url: https://github.com/Kron4ek/Wine-Builds/releases/download/proton-11.0-3/wine-proton-11.0-3-amd64-wow64.tar.xz
+         sha256: 152cfcbc7b5e97ab40bfb648aecb8f874fd4a17246b6491c77fe8295374c9718
++      - type: file
++        path: x86_64/wine.sh
+       - type: script
+         dest-filename: winecfg.sh
+         commands:
+diff --git a/apps/launcher/flatpak/x86_64/wine.sh b/apps/launcher/flatpak/x86_64/wine.sh
+new file mode 100644
+index 000000000..ca01cc7ce
+--- /dev/null
++++ b/apps/launcher/flatpak/x86_64/wine.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# /app/wine/bin/wine on x86_64: Kron4ek's Wine (wine.kron4ek).  Proton's Wine
++# names the Windows user steamuser where other Wine builds use the login name,
++# so in a prefix made by another Wine the game would start from an empty
++# profile: no character settings, and Documents (screenshots, chat logs) inside
++# the prefix instead of ~/Documents.  steamuser is linked to that profile.
++users=${WINEPREFIX:-$HOME/.wine}/drive_c/users
++user=${USER:-$(id -un)}
++if [ "$user" != steamuser ] && [ -d "$users/$user" ] &&
++   [ ! -e "$users/steamuser" ] && [ ! -L "$users/steamuser" ]; then
++  ln -s "$user" "$users/steamuser"
++fi
++# wineboot, winecfg, ... are links to wine, which runs the program they name.
++name=${0##*/}
++[ "$name" = wine ] || set -- "$name" "$@"
++exec /app/wine/bin/wine.kron4ek "$@"
+-- 
+2.54.0
+

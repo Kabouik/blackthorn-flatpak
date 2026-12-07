@@ -1,0 +1,230 @@
+From 57387ae02085e503690c8ed4ebf94c4e6843a75a Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Mon, 7 Dec 2026 13:39:32 +0100
+Subject: [PATCH 02/12] INI settings: one line per item in lists
+
+---
+ apps/launcher/src/Login.css                   | 13 ++++++++++++
+ .../launcher/src/btui/ingamesettings/skin.tsx | 20 +++++++++++++++++++
+ apps/launcher/src/login/settingsSkin.tsx      | 16 +++++++++++++++
+ apps/launcher/src/settings/iniCopyPanel.tsx   | 13 ++++++------
+ apps/launcher/src/settings/skin.tsx           | 13 ++++++++++++
+ 5 files changed, 69 insertions(+), 6 deletions(-)
+
+diff --git a/apps/launcher/src/Login.css b/apps/launcher/src/Login.css
+index 0640c3a42..dcbf553c2 100644
+--- a/apps/launcher/src/Login.css
++++ b/apps/launcher/src/Login.css
+@@ -4534,6 +4534,19 @@
+   gap: 0.15rem;
+ }
+ 
++/* An item in a list: title and description share a line. */
++.settings-block.settings-list-item {
++  margin-top: 0.25rem;
++  padding: 0.3rem 0.75rem;
++}
++
++.settings-list-item .settings-toggle-copy {
++  flex-direction: row;
++  flex-wrap: wrap;
++  align-items: baseline;
++  gap: 0 0.6rem;
++}
++
+ .settings-toggle-title {
+   font-size: 0.82rem;
+   font-weight: 600;
+diff --git a/apps/launcher/src/btui/ingamesettings/skin.tsx b/apps/launcher/src/btui/ingamesettings/skin.tsx
+index e69ffa880..d633c640f 100644
+--- a/apps/launcher/src/btui/ingamesettings/skin.tsx
++++ b/apps/launcher/src/btui/ingamesettings/skin.tsx
+@@ -14,6 +14,7 @@ import type {
+   SettingsTextInputProps,
+   SettingsNumberInputProps,
+   SettingsSelectProps,
++  SettingListItemProps,
+   SettingRowProps,
+   SettingSliderProps,
+   SettingToggleProps,
+@@ -47,6 +48,24 @@ function Row({ title, description, control, divider = true }: SettingRowProps) {
+   );
+ }
+ 
++function ListItem({ title, description, control }: SettingListItemProps) {
++  return (
++    <div className="flex items-center justify-between gap-4 px-1 py-[5px] bt-border-b last:border-b-0">
++      <div className="min-w-0 flex flex-wrap items-baseline gap-x-3">
++        <BTText as="div" size="text-sm" bold>
++          {title}
++        </BTText>
++        {description && (
++          <BTText as="div" size="text-sm" tone="muted">
++            {description}
++          </BTText>
++        )}
++      </div>
++      <div className="shrink-0">{control}</div>
++    </div>
++  );
++}
++
+ function Toggle({
+   checked,
+   disabled,
+@@ -270,6 +289,7 @@ function ColorInput({
+ 
+ export const BTUI_SETTINGS_SKIN: SettingsSkin = {
+   Row,
++  ListItem,
+   Toggle,
+   Slider,
+   SectionLabel,
+diff --git a/apps/launcher/src/login/settingsSkin.tsx b/apps/launcher/src/login/settingsSkin.tsx
+index 8e79974c9..94d39a122 100644
+--- a/apps/launcher/src/login/settingsSkin.tsx
++++ b/apps/launcher/src/login/settingsSkin.tsx
+@@ -6,6 +6,7 @@ import type {
+   SettingsTextInputProps,
+   SettingsNumberInputProps,
+   SettingsSelectProps,
++  SettingListItemProps,
+   SettingRowProps,
+   SettingSliderProps,
+   SettingToggleProps,
+@@ -39,6 +40,20 @@ function Row({ title, description, control }: SettingRowProps) {
+   );
+ }
+ 
++function ListItem({ title, description, control }: SettingListItemProps) {
++  return (
++    <div className="settings-block settings-toggle-row settings-toggle-row-static settings-list-item">
++      <span className="settings-toggle-copy">
++        <span className="settings-toggle-title">{title}</span>
++        {description && (
++          <span className="settings-toggle-desc">{description}</span>
++        )}
++      </span>
++      <div className="settings-row-control">{control}</div>
++    </div>
++  );
++}
++
+ function Toggle({
+   checked,
+   disabled,
+@@ -263,6 +278,7 @@ function ColorInput({
+ 
+ export const LAUNCHER_SETTINGS_SKIN: SettingsSkin = {
+   Row,
++  ListItem,
+   Toggle,
+   Slider,
+   SectionLabel,
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 2ac903ee7..02dacd6a6 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -4,6 +4,7 @@ import { invoke } from "../runtime";
+ import {
+   SettingRow,
+   SettingsButton,
++  SettingsListItem,
+   SettingsEmptyState,
+   SettingsSectionLabel,
+   SettingsSelect,
+@@ -855,7 +856,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         <>
+           <SettingsSectionLabel>Recent copies</SettingsSectionLabel>
+           {state.backups.slice(0, RECENT_COPIES_SHOWN).map((backup) => (
+-            <SettingRow
++            <SettingsListItem
+               key={backup.id}
+               title={`${describeSource(backup.source, state)} → ${listNames(backup.targets)}`}
+               description={`${listNames(sectionLabels(backup.sections))} · ${relativeTime(backup.createdAtMs)}`}
+@@ -897,7 +898,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+               .join(" · ");
+             const confirming = pendingDelete === entry.name;
+             return (
+-              <SettingRow
++              <SettingsListItem
+                 key={entry.name}
+                 title={entry.displayName}
+                 description={description}
+@@ -990,7 +991,7 @@ function QuickbarMatches({
+     <>
+       <SettingsSectionLabel>{MATCH_LABEL}</SettingsSectionLabel>
+       {matched.map((match) => (
+-        <SettingRow
++        <SettingsListItem
+           key={match.character}
+           title={match.character}
+           description={[
+@@ -1063,7 +1064,7 @@ function SharedGroups({
+       </SettingsText>
+       {groups.map((group) => (
+         <div key={group.id}>
+-          <SettingRow
++          <SettingsListItem
+             title={listNames(group.members)}
+             description={[
+               listNames(sectionLabels(group.sections)),
+@@ -1218,7 +1219,7 @@ function EarlierVersions({
+         shown.map((version, index) => {
+           const same = version.differs.length === 0;
+           return (
+-            <SettingRow
++            <SettingsListItem
+               key={version.id}
+               title={`${dateTime(version.savedAtMs)}${index === 0 && same ? " · current" : ""}`}
+               description={`${relativeTime(version.savedAtMs)} · ${
+@@ -1315,7 +1316,7 @@ function ShareCodeImport({
+         <SettingsText tone="danger">{preview.error}</SettingsText>
+       )}
+       {preview && "sections" in preview && (
+-        <SettingRow
++        <SettingsListItem
+           title={preview.from ? `From ${preview.from}` : "Shared settings"}
+           description={listNames(sectionLabels(preview.sections))}
+           control={
+diff --git a/apps/launcher/src/settings/skin.tsx b/apps/launcher/src/settings/skin.tsx
+index c0fc04534..0a101da0d 100644
+--- a/apps/launcher/src/settings/skin.tsx
++++ b/apps/launcher/src/settings/skin.tsx
+@@ -27,6 +27,13 @@ export interface SettingRowProps {
+   divider?: boolean;
+ }
+ 
++/** An item in a list (versions, presets, copies): one line, title first. */
++export interface SettingListItemProps {
++  title: string;
++  description?: ReactNode;
++  control: ReactNode;
++}
++
+ export interface SettingToggleProps {
+   checked: boolean;
+   disabled?: boolean;
+@@ -107,6 +114,7 @@ export interface SettingsColorInputProps {
+ 
+ export interface SettingsSkin {
+   Row: ComponentType<SettingRowProps>;
++  ListItem: ComponentType<SettingListItemProps>;
+   Toggle: ComponentType<SettingToggleProps>;
+   Slider: ComponentType<SettingSliderProps>;
+   SectionLabel: ComponentType<{ children: ReactNode }>;
+@@ -150,6 +158,11 @@ export function SettingRow(props: SettingRowProps) {
+   return <Row {...props} />;
+ }
+ 
++export function SettingsListItem(props: SettingListItemProps) {
++  const { ListItem } = useSettingsSkin();
++  return <ListItem {...props} />;
++}
++
+ export function SettingToggle(props: SettingToggleProps) {
+   const { Toggle } = useSettingsSkin();
+   return <Toggle {...props} />;
+-- 
+2.54.0
+

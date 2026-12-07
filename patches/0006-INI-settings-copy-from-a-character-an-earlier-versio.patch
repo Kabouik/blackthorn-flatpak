@@ -1,0 +1,476 @@
+From d8d7132da2254e28b2d78a50d4f43195f45113a1 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Mon, 7 Dec 2026 23:30:48 +0100
+Subject: [PATCH 06/12] INI settings: copy from a character, an earlier version
+ or a preset; Select all; rename presets; match toggle for the logged-in
+ character
+
+---
+ apps/launcher/node-src/integration.ts       |  15 +-
+ apps/launcher/src/settings/iniCopyPanel.tsx | 278 ++++++++++++++++----
+ 2 files changed, 236 insertions(+), 57 deletions(-)
+
+diff --git a/apps/launcher/node-src/integration.ts b/apps/launcher/node-src/integration.ts
+index de2cfc378..a8d0016fe 100644
+--- a/apps/launcher/node-src/integration.ts
++++ b/apps/launcher/node-src/integration.ts
+@@ -899,7 +899,7 @@ export function createLauncherServiceHandlers(
+       }
+       // Copied quickbars replace any match to level the targets had. They are
+       // matched to each target's level only when the player asked for it, and
+-      // never from an earlier version of the same character.
++      // never when an earlier version is put back on its own character.
+       const quickbarSections = request.sections.filter((name) =>
+         QUICKBAR_SECTIONS.some(
+           (section) => section.toLowerCase() === name.toLowerCase(),
+@@ -909,8 +909,7 @@ export function createLauncherServiceHandlers(
+         const directory = resolveQuickbarReferenceDirectory(
+           context.config.file,
+         );
+-        const match =
+-          request.matchLevel === true && request.source.kind !== "history";
++        const match = request.matchLevel === true;
+         const text = match
+           ? [
+               ...(
+@@ -931,11 +930,17 @@ export function createLauncherServiceHandlers(
+             ? ((await listPanelSnapshots(snapshotDirectory)).find(
+                 (s) => s.name === request.source.name,
+               )?.displayName ?? request.source.name)
+-            : request.source.name;
++            : request.source.kind === "history"
++              ? `${request.source.name} (earlier version)`
++              : request.source.name;
+         for (const entry of result.copied)
+           await saveQuickbarReference(
+             directory,
+-            match
++            match &&
++              !(
++                request.source.kind === "history" &&
++                entry.name.toLowerCase() === request.source.name.toLowerCase()
++              )
+               ? quickbarReferenceFromIni(entry.name, text, Date.now(), from)
+               : { character: entry.name, updatedAtMs: Date.now(), slots: {} },
+           );
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index a7a69d440..a3943285e 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -6,6 +6,7 @@ import { ask as confirm } from "../runtime/dialog";
+ import {
+   SettingHighlightToggle,
+   SettingRow,
++  SettingToggle,
+   SettingsButton,
+   SettingsListItem,
+   SettingsEmptyState,
+@@ -193,17 +194,6 @@ function storeChoices(choices: string[]): void {
+   }
+ }
+ 
+-function sourceValue(source: IniCopySource): string {
+-  return `${source.kind === "character" ? "c" : "p"}:${source.name}`;
+-}
+-
+-function parseSourceValue(value: string): IniCopySource | null {
+-  if (value.startsWith("c:"))
+-    return { kind: "character", name: value.slice(2) };
+-  if (value.startsWith("p:")) return { kind: "snapshot", name: value.slice(2) };
+-  return null;
+-}
+-
+ function sameName(a: string, b: string): boolean {
+   return a.toLowerCase() === b.toLowerCase();
+ }
+@@ -353,6 +343,14 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   const [lines, setLines] = useState<Line[]>([]);
+   const [shareCode, setShareCode] = useState("");
+   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
++  const [renaming, setRenaming] = useState<{
++    name: string;
++    value: string;
++  } | null>(null);
++  // The earlier versions of the character chosen under "Earlier version".
++  const [sourceVersions, setSourceVersions] = useState<
++    IniHistoryVersion[] | null
++  >(null);
+   const [matchLevel, setMatchLevel] = useState(false);
+   // Set by "All": copying to every character asks first.
+   const [pickedAll, setPickedAll] = useState(false);
+@@ -385,18 +383,47 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     if (first) setSource({ kind: "character", name: first.name });
+   }, [state, source, liveCharacter]);
+ 
++  const historyOf = source?.kind === "history" ? source.name : "";
++  useEffect(() => {
++    setSourceVersions(null);
++    if (!historyOf) return;
++    let current = true;
++    invoke<IniHistoryVersion[]>("list_ini_history", { character: historyOf })
++      .catch(() => [] as IniHistoryVersion[])
++      .then((list) => {
++        if (!current) return;
++        setSourceVersions(list);
++        setSource((now) =>
++          now?.kind === "history" &&
++          sameName(now.name, historyOf) &&
++          !list.some((v) => v.id === now.version) &&
++          list.length > 0
++            ? { ...now, version: list[0].id }
++            : now,
++        );
++      });
++    return () => {
++      current = false;
++    };
++  }, [historyOf]);
++  const sourceVersion =
++    source?.kind === "history"
++      ? sourceVersions?.find((v) => v.id === source.version)
++      : undefined;
++
+   const sourceSections = useMemo(() => {
+     if (!state || !source) return [];
++    if (source.kind === "history") return sourceVersion?.sections ?? [];
+     if (source.kind === "character")
+       return (
+         state.characters.find((c) => sameName(c.name, source.name))?.sections ??
+         []
+       );
+     return state.snapshots.find((s) => s.name === source.name)?.sections ?? [];
+-  }, [state, source]);
++  }, [state, source, sourceVersion]);
+ 
+   const sourceFingerprints = useMemo<Record<string, string>>(() => {
+-    if (!state || !source) return {};
++    if (!state || !source || source.kind === "history") return {};
+     if (source.kind === "character")
+       return (
+         state.characters.find((c) => sameName(c.name, source.name))
+@@ -420,7 +447,9 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     ? ""
+     : source.kind === "character"
+       ? source.name
+-      : `the preset "${state?.snapshots.find((s) => s.name === source.name)?.displayName ?? "preset"}"`;
++      : source.kind === "history"
++        ? `${source.name}'s settings from ${sourceVersion ? dateTime(sourceVersion.savedAtMs) : "earlier"}`
++        : `the preset "${state?.snapshots.find((s) => s.name === source.name)?.displayName ?? "preset"}"`;
+ 
+   const groupOf = (name: string) =>
+     state?.groups.find((g) => g.members.some((m) => sameName(m, name)));
+@@ -619,6 +648,17 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+       await refresh();
+     });
+ 
++  const renamePreset = (name: string, displayName: string) =>
++    run(async () => {
++      setRenaming(null);
++      if (!displayName.trim()) return;
++      await invoke("rename_panel_snapshot", {
++        snapshotName: name,
++        displayName: displayName.trim(),
++      });
++      await refresh();
++    });
++
+   if (!state) {
+     return loadError ? (
+       <SettingsText tone="danger">{loadError}</SettingsText>
+@@ -627,19 +667,56 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     );
+   }
+ 
+-  const sourceOptions = [
+-    ...state.characters.map((c) => ({
+-      value: `c:${c.name}`,
+-      label:
+-        state.liveCharacter && sameName(c.name, state.liveCharacter)
+-          ? `${c.name} (logged in)`
+-          : `${c.name} · ${relativeTime(c.modifiedMs)}`,
+-    })),
+-    ...state.snapshots.map((s) => ({
+-      value: `p:${s.name}`,
+-      label: `Preset: ${s.displayName}`,
+-    })),
++  const kindOptions = [
++    ...(state.characters.length > 0
++      ? [
++          { value: "character", label: "Character" },
++          { value: "history", label: "Earlier version" },
++        ]
++      : []),
++    ...(state.snapshots.length > 0
++      ? [{ value: "snapshot", label: "Preset" }]
++      : []),
+   ];
++  const characterOptions = state.characters.map((c) => ({
++    value: c.name,
++    label:
++      state.liveCharacter && sameName(c.name, state.liveCharacter)
++        ? `${c.name} (logged in)`
++        : `${c.name} · ${relativeTime(c.modifiedMs)}`,
++  }));
++  const nameOptions =
++    source?.kind === "snapshot"
++      ? state.snapshots.map((s) => ({ value: s.name, label: s.displayName }))
++      : characterOptions;
++  const versionOptions = (sourceVersions ?? []).map((v, index) => ({
++    value: v.id,
++    label: `${dateTime(v.savedAtMs)}${index === 0 ? " · current" : ""}`,
++  }));
++  const defaultCharacter = () =>
++    (
++      state.characters.find(
++        (c) => state.liveCharacter && sameName(c.name, state.liveCharacter),
++      ) ?? state.characters[0]
++    )?.name;
++  const chooseKind = (kind: string) => {
++    const name =
++      source && source.kind !== "snapshot" ? source.name : defaultCharacter();
++    if (kind === "snapshot" && state.snapshots[0])
++      setSource({ kind: "snapshot", name: state.snapshots[0].name });
++    else if (kind === "history" && name)
++      setSource({ kind: "history", name, version: "" });
++    else if (kind === "character" && name)
++      setSource({ kind: "character", name });
++  };
++  const chooseName = (name: string) => {
++    if (!source) return;
++    setSource(
++      source.kind === "history"
++        ? { kind: "history", name, version: "" }
++        : { kind: source.kind, name },
++    );
++  };
+ 
+   const matched = state.matched ?? [];
+   const matchOf = (name: string) =>
+@@ -647,6 +724,9 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   const replacedMatches = copiesQuickbars
+     ? chosenTargets.filter((t) => matchOf(t))
+     : [];
++  const allChosen =
++    matching.length > 0 &&
++    matching.every((c) => chosenTargets.some((t) => sameName(t, c.name)));
+   const ready = !busy && source !== null && chosenSections.length > 0;
+   const canCopy = ready && chosenTargets.length > 0;
+   const canSync = canCopy && source?.kind === "character";
+@@ -669,16 +749,31 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+           <SettingRow
+             title="Copy from"
+             control={
+-              <SettingsSelect
+-                className="w-60"
+-                ariaLabel="Copy settings from"
+-                value={source ? sourceValue(source) : ""}
+-                options={sourceOptions}
+-                onChange={(value) => {
+-                  const next = parseSourceValue(value);
+-                  if (next) setSource(next);
+-                }}
+-              />
++              <div className="flex flex-wrap justify-end gap-2">
++                <SettingsSelect
++                  className="w-40"
++                  ariaLabel="Copy from a character, an earlier version or a preset"
++                  value={source?.kind ?? "character"}
++                  options={kindOptions}
++                  onChange={chooseKind}
++                />
++                <SettingsSelect
++                  className="w-56"
++                  ariaLabel="Copy settings from"
++                  value={source?.name ?? ""}
++                  options={nameOptions}
++                  onChange={chooseName}
++                />
++                {source?.kind === "history" && (
++                  <SettingsSelect
++                    className="w-56"
++                    ariaLabel="Version to copy from"
++                    value={source.version}
++                    options={versionOptions}
++                    onChange={(version) => setSource({ ...source, version })}
++                  />
++                )}
++              </div>
+             }
+           />
+ 
+@@ -715,6 +810,14 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+               <SettingsButton
+                 disabled={busy || shown.length === 0}
+                 onClick={() => {
++                  if (allChosen) {
++                    const rest = targets.filter(
++                      (t) => !matching.some((c) => sameName(c.name, t)),
++                    );
++                    setTargets(rest);
++                    if (rest.length === 0) setPickedAll(false);
++                    return;
++                  }
+                   setPickedAll(true);
+                   setTargets((current) => [
+                     ...current,
+@@ -724,7 +827,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+                   ]);
+                 }}
+               >
+-                {needle ? "All matching" : "All"}
++                {`${allChosen ? "Deselect all" : "Select all"}${needle ? " matching" : ""}`}
+               </SettingsButton>
+             }
+           />
+@@ -835,6 +938,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+ 
+       <QuickbarMatches
+         matched={matched}
++        liveCharacter={state.liveCharacter}
+         busy={busy}
+         run={run}
+         setLines={setLines}
+@@ -912,6 +1016,39 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+               .filter(Boolean)
+               .join(" · ");
+             const confirming = pendingDelete === entry.name;
++            if (renaming?.name === entry.name)
++              return (
++                <SettingsListItem
++                  key={entry.name}
++                  title={entry.displayName}
++                  control={
++                    <div style={{ display: "flex", gap: 4 }}>
++                      <SettingsTextInput
++                        ariaLabel={`New name for ${entry.displayName}`}
++                        placeholder="Preset name"
++                        value={renaming.value}
++                        onChange={(value) =>
++                          setRenaming({ name: entry.name, value })
++                        }
++                      />
++                      <SettingsButton
++                        disabled={busy || !renaming.value.trim()}
++                        onClick={() =>
++                          void renamePreset(entry.name, renaming.value)
++                        }
++                      >
++                        Save
++                      </SettingsButton>
++                      <SettingsButton
++                        disabled={busy}
++                        onClick={() => setRenaming(null)}
++                      >
++                        Cancel
++                      </SettingsButton>
++                    </div>
++                  }
++                />
++              );
+             return (
+               <SettingsListItem
+                 key={entry.name}
+@@ -944,6 +1081,17 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+                         >
+                           Copy from
+                         </SettingsButton>
++                        <SettingsButton
++                          disabled={busy}
++                          onClick={() =>
++                            setRenaming({
++                              name: entry.name,
++                              value: entry.displayName,
++                            })
++                          }
++                        >
++                          Rename
++                        </SettingsButton>
+                         <SettingsButton
+                           disabled={busy}
+                           onClick={() => setPendingDelete(entry.name)}
+@@ -983,12 +1131,16 @@ const MATCH_LABEL = "Match imported quickbars to character level";
+ 
+ function QuickbarMatches({
+   matched,
++  liveCharacter,
+   busy,
+   run,
+   setLines,
+   refresh,
+-}: SectionProps & { matched: QuickbarMatch[] }) {
+-  if (matched.length === 0) return null;
++}: SectionProps & { matched: QuickbarMatch[]; liveCharacter: string | null }) {
++  const live = liveCharacter
++    ? matched.find((m) => sameName(m.character, liveCharacter))
++    : undefined;
++  if (matched.length === 0 && !liveCharacter) return null;
+ 
+   const stop = (match: QuickbarMatch) =>
+     run(async () => {
+@@ -1002,28 +1154,50 @@ function QuickbarMatches({
+       await refresh();
+     });
+ 
++  const describe = (match: QuickbarMatch) =>
++    [
++      match.from ? `From ${match.from}` : null,
++      match.toLearn > 0
++        ? `${match.toLearn} skill${match.toLearn === 1 ? "" : "s"} to learn`
++        : "all learned",
++    ]
++      .filter(Boolean)
++      .join(" · ");
++
++  // The logged-in character first, shown even when it is not matched.
++  const rows = [...(live ? [live] : []), ...matched.filter((m) => m !== live)];
+   return (
+     <>
+       <SettingsSectionLabel>{MATCH_LABEL}</SettingsSectionLabel>
+-      {matched.map((match) => (
++      {liveCharacter && !live && (
++        <SettingsListItem
++          title={`${liveCharacter} (logged in)`}
++          description="Not matched: quickbars stay as set."
++          control={null}
++        />
++      )}
++      {rows.map((match) => (
+         <SettingsListItem
+           key={match.character}
+-          title={match.character}
+-          description={[
+-            match.from ? `From ${match.from}` : null,
+-            match.toLearn > 0
+-              ? `${match.toLearn} skill${match.toLearn === 1 ? "" : "s"} to learn`
+-              : "all learned",
+-          ]
+-            .filter(Boolean)
+-            .join(" · ")}
++          title={
++            match === live ? `${match.character} (logged in)` : match.character
++          }
++          description={describe(match)}
+           control={
+-            <SettingsButton disabled={busy} onClick={() => void stop(match)}>
+-              Stop
+-            </SettingsButton>
++            <SettingToggle
++              checked
++              disabled={busy}
++              ariaLabel={`Match ${match.character}'s quickbars to level (off for good)`}
++              onChange={() => void stop(match)}
++            />
+           }
+         />
+       ))}
++      {rows.length > 0 && (
++        <SettingsText tone="muted">
++          Turning a character off keeps its quickbars as they are now.
++        </SettingsText>
++      )}
+     </>
+   );
+ }
+-- 
+2.54.0
+

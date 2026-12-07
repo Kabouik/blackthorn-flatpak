@@ -1,0 +1,200 @@
+From 7fbde3b0577d42b7c9bed6606eb3315e1fb21c82 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Mon, 7 Dec 2026 23:51:24 +0100
+Subject: [PATCH 12/12] INI settings: Current, Preset or History as source;
+ confirm before stopping a match; drop old matches; stop once every skill is
+ learned
+
+---
+ apps/launcher/node-src/integration.ts         | 16 +++---
+ .../node-src/services/quickbar-downlevel.ts   | 14 +++--
+ apps/launcher/src/settings/iniCopyPanel.tsx   | 55 ++++++++++++++-----
+ 3 files changed, 57 insertions(+), 28 deletions(-)
+
+diff --git a/apps/launcher/node-src/integration.ts b/apps/launcher/node-src/integration.ts
+index a8d0016fe..e63c28b88 100644
+--- a/apps/launcher/node-src/integration.ts
++++ b/apps/launcher/node-src/integration.ts
+@@ -898,8 +898,7 @@ export function createLauncherServiceHandlers(
+         }
+       }
+       // Copied quickbars replace any match to level the targets had. They are
+-      // matched to each target's level only when the player asked for it, and
+-      // never when an earlier version is put back on its own character.
++      // matched to each target's level only when the player asked for it.
+       const quickbarSections = request.sections.filter((name) =>
+         QUICKBAR_SECTIONS.some(
+           (section) => section.toLowerCase() === name.toLowerCase(),
+@@ -936,11 +935,7 @@ export function createLauncherServiceHandlers(
+         for (const entry of result.copied)
+           await saveQuickbarReference(
+             directory,
+-            match &&
+-              !(
+-                request.source.kind === "history" &&
+-                entry.name.toLowerCase() === request.source.name.toLowerCase()
+-              )
++            match
+               ? quickbarReferenceFromIni(entry.name, text, Date.now(), from)
+               : { character: entry.name, updatedAtMs: Date.now(), slots: {} },
+           );
+@@ -1063,8 +1058,11 @@ export function createLauncherServiceHandlers(
+         await atomicWrite(iniPath, result.text);
+         await bridge.requestProfileIni("reload", live);
+       }
+-      // Every slot holds its own skill and the client kept it: nothing left.
+-      const done = result.waiting.length === 0 && !result.changed;
++      // Every slot holds its own skill (the client kept it, or every copied
++      // skill is learned): nothing left to check.
++      const done =
++        (result.waiting.length === 0 && !result.changed) ||
++        skillsToLearn(result.reference) === 0;
+       await saveQuickbarReference(
+         directory,
+         done ? { ...result.reference, slots: {} } : result.reference,
+diff --git a/apps/launcher/node-src/services/quickbar-downlevel.ts b/apps/launcher/node-src/services/quickbar-downlevel.ts
+index d78b19be0..3e62becc0 100644
+--- a/apps/launcher/node-src/services/quickbar-downlevel.ts
++++ b/apps/launcher/node-src/services/quickbar-downlevel.ts
+@@ -455,16 +455,18 @@ export async function loadQuickbarReference(
+   character: string,
+ ): Promise<QuickbarReference | null> {
+   try {
++    const file = referenceFile(directory, character);
+     const parsed = JSON.parse(
+-      await readFile(referenceFile(directory, character), "utf8"),
++      await readFile(file, "utf8"),
+     ) as QuickbarReference;
++    if (!parsed || typeof parsed.slots !== "object") return null;
+     // A reference without a source was made by a copy before matching was a
+     // choice: the player never asked for it.
+-    return parsed &&
+-      typeof parsed.slots === "object" &&
+-      typeof parsed.from === "string"
+-      ? parsed
+-      : null;
++    if (typeof parsed.from !== "string") {
++      await rm(file, { force: true });
++      return null;
++    }
++    return parsed;
+   } catch (error) {
+     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+     throw error;
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index a3943285e..2d4e9f0a6 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -667,12 +667,13 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     );
+   }
+ 
++  // History is chosen from a version under Earlier versions.
+   const kindOptions = [
+     ...(state.characters.length > 0
+-      ? [
+-          { value: "character", label: "Character" },
+-          { value: "history", label: "Earlier version" },
+-        ]
++      ? [{ value: "character", label: "Current" }]
++      : []),
++    ...(source?.kind === "history"
++      ? [{ value: "history", label: "History" }]
+       : []),
+     ...(state.snapshots.length > 0
+       ? [{ value: "snapshot", label: "Preset" }]
+@@ -752,7 +753,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+               <div className="flex flex-wrap justify-end gap-2">
+                 <SettingsSelect
+                   className="w-40"
+-                  ariaLabel="Copy from a character, an earlier version or a preset"
++                  ariaLabel="Copy from a character as it is now, a version from its history or a preset"
+                   value={source?.kind ?? "character"}
+                   options={kindOptions}
+                   onChange={chooseKind}
+@@ -961,6 +962,15 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         setLines={setLines}
+         refresh={refresh}
+         groupOf={groupOf}
++        onCopyFrom={(name, version) => {
++          setSource({ kind: "history", name, version });
++          setLines([
++            {
++              tone: "muted",
++              text: `Copy from is now ${name}'s history: choose what to copy and to whom under Copy settings.`,
++            },
++          ]);
++        }}
+       />
+ 
+       <ShareCodeImport
+@@ -1142,8 +1152,16 @@ function QuickbarMatches({
+     : undefined;
+   if (matched.length === 0 && !liveCharacter) return null;
+ 
+-  const stop = (match: QuickbarMatch) =>
+-    run(async () => {
++  const stop = async (match: QuickbarMatch) => {
++    const message = `${match.character}'s quickbars stay as they are now. Skills it learns later are no longer put on them. To match again, copy the quickbars again with the match turned on.`;
++    const ok = isCefInGame
++      ? window.confirm(message)
++      : await confirm(message, {
++          title: `Stop matching ${match.character}'s quickbars to level?`,
++          kind: "warning",
++        });
++    if (!ok) return;
++    await run(async () => {
+       await invoke("stop_quickbar_match", { character: match.character });
+       setLines([
+         {
+@@ -1153,6 +1171,7 @@ function QuickbarMatches({
+       ]);
+       await refresh();
+     });
++  };
+ 
+   const describe = (match: QuickbarMatch) =>
+     [
+@@ -1310,10 +1329,12 @@ function EarlierVersions({
+   setLines,
+   refresh,
+   groupOf,
++  onCopyFrom,
+ }: SectionProps & {
+   characters: IniCharacterEntry[];
+   liveCharacter: string;
+   groupOf: (name: string) => IniShareGroup | undefined;
++  onCopyFrom: (character: string, version: string) => void;
+ }) {
+   const [character, setCharacter] = useState("");
+   const [versions, setVersions] = useState<IniHistoryVersion[] | null>(null);
+@@ -1418,12 +1439,20 @@ function EarlierVersions({
+                   : `different: ${listNames(sectionLabels(version.differs)).toLowerCase()}`
+               }`}
+               control={
+-                <SettingsButton
+-                  disabled={busy || same}
+-                  onClick={() => void restore(version)}
+-                >
+-                  Restore
+-                </SettingsButton>
++                <div style={{ display: "flex", gap: 4 }}>
++                  <SettingsButton
++                    disabled={busy}
++                    onClick={() => onCopyFrom(character, version.id)}
++                  >
++                    Copy from
++                  </SettingsButton>
++                  <SettingsButton
++                    disabled={busy || same}
++                    onClick={() => void restore(version)}
++                  >
++                    Restore
++                  </SettingsButton>
++                </div>
+               }
+             />
+           );
+-- 
+2.54.0
+

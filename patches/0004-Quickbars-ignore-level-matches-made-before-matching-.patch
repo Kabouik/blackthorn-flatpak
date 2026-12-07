@@ -1,0 +1,64 @@
+From 950afaec5f931a8c27fc4881a6cfad3da3712e7b Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Mon, 7 Dec 2026 19:25:27 +0100
+Subject: [PATCH 04/12] Quickbars: ignore level matches made before matching
+ was a choice
+
+---
+ .../node-src/services/quickbar-downlevel.ts   | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/apps/launcher/node-src/services/quickbar-downlevel.ts b/apps/launcher/node-src/services/quickbar-downlevel.ts
+index 489256569..d78b19be0 100644
+--- a/apps/launcher/node-src/services/quickbar-downlevel.ts
++++ b/apps/launcher/node-src/services/quickbar-downlevel.ts
+@@ -213,7 +213,10 @@ class Catalog {
+   private readonly abilities = new Map<string, string>();
+   private readonly styles = new Map<string, string>();
+   /** Lower-case spell name -> the members of its group, highest level first. */
+-  private readonly groups = new Map<string, { name: string; level: number }[]>();
++  private readonly groups = new Map<
++    string,
++    { name: string; level: number }[]
++  >();
+ 
+   constructor(available: QuickbarAvailable, planner: CharPlannerClass) {
+     for (const spell of available.spells)
+@@ -405,7 +408,8 @@ export function applyQuickbarReference(
+         ? now === undefined
+         : now !== undefined && sameHotkey(now, target));
+     if (!settled) {
+-      const sectionEdits = edits.get(section) ?? new Map<string, string | null>();
++      const sectionEdits =
++        edits.get(section) ?? new Map<string, string | null>();
+       sectionEdits.set(key, target);
+       edits.set(section, sectionEdits);
+     }
+@@ -414,7 +418,8 @@ export function applyQuickbarReference(
+         ? { original: entry.original, written: target, unboundAt }
+         : { original: entry.original, written: target };
+     const originalName = parseHotkey(entry.original)?.name ?? "";
+-    const targetName = target === null ? null : (parseHotkey(target)?.name ?? null);
++    const targetName =
++      target === null ? null : (parseHotkey(target)?.name ?? null);
+     if (targetName?.toLowerCase() !== originalName.toLowerCase())
+       waiting.push(
+         unboundAt === catalog.spellCount &&
+@@ -453,7 +458,13 @@ export async function loadQuickbarReference(
+     const parsed = JSON.parse(
+       await readFile(referenceFile(directory, character), "utf8"),
+     ) as QuickbarReference;
+-    return parsed && typeof parsed.slots === "object" ? parsed : null;
++    // A reference without a source was made by a copy before matching was a
++    // choice: the player never asked for it.
++    return parsed &&
++      typeof parsed.slots === "object" &&
++      typeof parsed.from === "string"
++      ? parsed
++      : null;
+   } catch (error) {
+     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+     throw error;
+-- 
+2.54.0
+

@@ -1,0 +1,427 @@
+From 06b2fd2c5c466017b22ad83566741870ab52d7cc Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Mon, 7 Dec 2026 19:25:28 +0100
+Subject: [PATCH 05/12] Copy settings: highlighted match toggle, Confirm copy,
+ Restore, confirm before copying to all
+
+---
+ apps/launcher/src/Login.css                   |  25 ++++
+ .../launcher/src/btui/ingamesettings/skin.tsx |  24 ++++
+ apps/launcher/src/login/settingsSkin.tsx      |  25 ++++
+ apps/launcher/src/settings/iniCopyPanel.tsx   | 122 ++++++++++--------
+ apps/launcher/src/settings/skin.tsx           |  14 ++
+ 5 files changed, 157 insertions(+), 53 deletions(-)
+
+diff --git a/apps/launcher/src/Login.css b/apps/launcher/src/Login.css
+index dcbf553c2..817e9c6f1 100644
+--- a/apps/launcher/src/Login.css
++++ b/apps/launcher/src/Login.css
+@@ -4976,6 +4976,31 @@
+   white-space: nowrap;
+ }
+ 
++.settings-highlight-toggle {
++  appearance: none;
++  width: 100%;
++  display: flex;
++  align-items: center;
++  gap: 0.6rem;
++  margin-top: 0.4rem;
++  padding: 0.4rem 0.6rem;
++  background: rgba(195, 157, 72, 0.08);
++  border: 1px solid rgba(195, 157, 72, 0.35);
++  border-radius: 4px;
++  cursor: pointer;
++  text-align: left;
++}
++
++.settings-highlight-toggle:hover {
++  background: rgba(195, 157, 72, 0.14);
++}
++
++.settings-highlight-toggle-title {
++  font-size: 0.8rem;
++  font-weight: 600;
++  color: var(--launcher-accent);
++}
++
+ .settings-grid-toggle:hover .settings-grid-toggle-label {
+   color: rgba(240, 233, 221, 0.95);
+ }
+diff --git a/apps/launcher/src/btui/ingamesettings/skin.tsx b/apps/launcher/src/btui/ingamesettings/skin.tsx
+index d633c640f..bd32aa80f 100644
+--- a/apps/launcher/src/btui/ingamesettings/skin.tsx
++++ b/apps/launcher/src/btui/ingamesettings/skin.tsx
+@@ -14,6 +14,7 @@ import type {
+   SettingsTextInputProps,
+   SettingsNumberInputProps,
+   SettingsSelectProps,
++  SettingHighlightToggleProps,
+   SettingListItemProps,
+   SettingRowProps,
+   SettingSliderProps,
+@@ -79,6 +80,28 @@ function Toggle({
+   );
+ }
+ 
++function HighlightToggle({
++  title,
++  description,
++  checked,
++  onChange,
++}: SettingHighlightToggleProps) {
++  return (
++    <div className="px-1 py-[8px]">
++      <DAoCCheckbox checked={checked} onToggled={onChange}>
++        <span className="block">
++          <BTText as="span" size="text-sm" bold className="block text-btgold">
++            {title}
++          </BTText>
++          <BTText as="span" size="text-sm" tone="muted" className="block">
++            {description}
++          </BTText>
++        </span>
++      </DAoCCheckbox>
++    </div>
++  );
++}
++
+ function Slider({
+   title,
+   valueLabel,
+@@ -291,6 +314,7 @@ export const BTUI_SETTINGS_SKIN: SettingsSkin = {
+   Row,
+   ListItem,
+   Toggle,
++  HighlightToggle,
+   Slider,
+   SectionLabel,
+   SubSectionLabel,
+diff --git a/apps/launcher/src/login/settingsSkin.tsx b/apps/launcher/src/login/settingsSkin.tsx
+index 94d39a122..9640b2409 100644
+--- a/apps/launcher/src/login/settingsSkin.tsx
++++ b/apps/launcher/src/login/settingsSkin.tsx
+@@ -6,6 +6,7 @@ import type {
+   SettingsTextInputProps,
+   SettingsNumberInputProps,
+   SettingsSelectProps,
++  SettingHighlightToggleProps,
+   SettingListItemProps,
+   SettingRowProps,
+   SettingSliderProps,
+@@ -75,6 +76,29 @@ function Toggle({
+   );
+ }
+ 
++function HighlightToggle({
++  title,
++  description,
++  checked,
++  onChange,
++}: SettingHighlightToggleProps) {
++  return (
++    <button
++      type="button"
++      className="settings-block settings-highlight-toggle"
++      role="switch"
++      aria-checked={checked}
++      onClick={() => onChange(!checked)}
++    >
++      <TogglePill checked={checked} />
++      <span className="settings-toggle-copy">
++        <span className="settings-highlight-toggle-title">{title}</span>
++        <span className="settings-toggle-desc">{description}</span>
++      </span>
++    </button>
++  );
++}
++
+ function Slider({
+   title,
+   valueLabel,
+@@ -280,6 +304,7 @@ export const LAUNCHER_SETTINGS_SKIN: SettingsSkin = {
+   Row,
+   ListItem,
+   Toggle,
++  HighlightToggle,
+   Slider,
+   SectionLabel,
+   SubSectionLabel,
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 02dacd6a6..a7a69d440 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -1,7 +1,10 @@
+ import { useCallback, useEffect, useMemo, useState } from "react";
+ 
++import { isCefInGame } from "../http/http";
+ import { invoke } from "../runtime";
++import { ask as confirm } from "../runtime/dialog";
+ import {
++  SettingHighlightToggle,
+   SettingRow,
+   SettingsButton,
+   SettingsListItem,
+@@ -351,6 +354,8 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   const [shareCode, setShareCode] = useState("");
+   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+   const [matchLevel, setMatchLevel] = useState(false);
++  // Set by "All": copying to every character asks first.
++  const [pickedAll, setPickedAll] = useState(false);
+ 
+   const refresh = useCallback(async () => {
+     try {
+@@ -444,12 +449,13 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     storeChoices(updated);
+   };
+ 
+-  const toggleTarget = (name: string, next: boolean) =>
+-    setTargets((current) =>
+-      next
+-        ? [...current.filter((t) => !sameName(t, name)), name]
+-        : current.filter((t) => !sameName(t, name)),
+-    );
++  const toggleTarget = (name: string, next: boolean) => {
++    const updated = next
++      ? [...targets.filter((t) => !sameName(t, name)), name]
++      : targets.filter((t) => !sameName(t, name));
++    setTargets(updated);
++    if (updated.length === 0) setPickedAll(false);
++  };
+ 
+   const run = async (work: () => Promise<void>) => {
+     setBusy(true);
+@@ -463,8 +469,26 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     }
+   };
+ 
+-  const copy = () =>
+-    run(async () => {
++  // "All" picks every character: copying or syncing to all of them asks first.
++  const confirmAll = async (sync: boolean) => {
++    if (!pickedAll || chosenTargets.length < 2) return true;
++    const what = listNames(sectionLabels(chosenSections)).toLowerCase();
++    const message = sync
++      ? `Share ${what} between ${sourceLabel} and all ${chosenTargets.length} chosen characters? Their current settings are saved first and can be restored.`
++      : `Copy ${what} from ${sourceLabel} to all ${chosenTargets.length} chosen characters? Their current settings are saved first and can be restored.`;
++    return isCefInGame
++      ? window.confirm(message)
++      : await confirm(message, {
++          title: sync
++            ? `Keep ${chosenTargets.length + 1} characters in sync?`
++            : `Copy to ${chosenTargets.length} characters?`,
++          kind: "warning",
++        });
++  };
++
++  const copy = async () => {
++    if (!(await confirmAll(false))) return;
++    await run(async () => {
+       if (!source) return;
+       const result = await invoke<IniCopyResult>("copy_ini_settings", {
+         source,
+@@ -474,12 +498,17 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         matchLevel: copiesQuickbars && matchLevel,
+       });
+       setLines(describeCopyResult(result, sourceLabel));
+-      if (result.copied.length > 0) setTargets([]);
++      if (result.copied.length > 0) {
++        setTargets([]);
++        setPickedAll(false);
++      }
+       await refresh();
+     });
++  };
+ 
+-  const keepInSync = () =>
+-    run(async () => {
++  const keepInSync = async () => {
++    if (!(await confirmAll(true))) return;
++    await run(async () => {
+       if (source?.kind !== "character") return;
+       const { group, copy } = await invoke<{
+         group: IniShareGroup;
+@@ -501,8 +530,10 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         ),
+       ]);
+       setTargets([]);
++      setPickedAll(false);
+       await refresh();
+     });
++  };
+ 
+   const makeShareCode = () =>
+     run(async () => {
+@@ -540,7 +571,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+       const next: Line[] = [
+         {
+           tone: "success",
+-          text: `Put back the previous settings on ${listNames(result.restored)}.`,
++          text: `Restored the previous settings on ${listNames(result.restored)}.`,
+         },
+       ];
+       if (
+@@ -639,6 +670,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+             title="Copy from"
+             control={
+               <SettingsSelect
++                className="w-60"
+                 ariaLabel="Copy settings from"
+                 value={source ? sourceValue(source) : ""}
+                 options={sourceOptions}
+@@ -663,16 +695,12 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+           )}
+           {copiesQuickbars && (
+             <>
+-              <SettingsToggleGrid
+-                items={[{ id: "match", label: MATCH_LABEL }]}
+-                isEnabled={() => matchLevel}
+-                onToggled={(_item, next) => setMatchLevel(next)}
++              <SettingHighlightToggle
++                title={MATCH_LABEL}
++                description="Skills not learned yet use the best version known, upgraded on level up."
++                checked={matchLevel}
++                onChange={setMatchLevel}
+               />
+-              <SettingsText tone="muted">
+-                Skills imported from another character and not learned yet on
+-                the destination character use the best version it knows,
+-                upgraded on level up.
+-              </SettingsText>
+             </>
+           )}
+ 
+@@ -684,27 +712,20 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+                 : "Choose one or more characters. Marked “same” already match."
+             }
+             control={
+-              <div style={{ display: "flex", gap: 4 }}>
+-                <SettingsButton
+-                  disabled={busy || shown.length === 0}
+-                  onClick={() =>
+-                    setTargets((current) => [
+-                      ...current,
+-                      ...matching
+-                        .map((c) => c.name)
+-                        .filter((n) => !current.some((t) => sameName(t, n))),
+-                    ])
+-                  }
+-                >
+-                  {needle ? "All matching" : "All"}
+-                </SettingsButton>
+-                <SettingsButton
+-                  disabled={busy || chosenTargets.length === 0}
+-                  onClick={() => setTargets([])}
+-                >
+-                  None
+-                </SettingsButton>
+-              </div>
++              <SettingsButton
++                disabled={busy || shown.length === 0}
++                onClick={() => {
++                  setPickedAll(true);
++                  setTargets((current) => [
++                    ...current,
++                    ...matching
++                      .map((c) => c.name)
++                      .filter((n) => !current.some((t) => sameName(t, n))),
++                  ]);
++                }}
++              >
++                {needle ? "All matching" : "All"}
++              </SettingsButton>
+             }
+           />
+           {targetPool.length > 12 && (
+@@ -765,13 +786,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+           ))}
+           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+             <SettingsButton disabled={!canCopy} onClick={() => void copy()}>
+-              {busy
+-                ? "Working…"
+-                : chosenTargets.length > 1
+-                  ? `Copy to ${chosenTargets.length} characters`
+-                  : chosenTargets.length === 1
+-                    ? `Copy to ${chosenTargets[0]}`
+-                    : "Copy"}
++              {busy ? "Working…" : "Confirm copy"}
+             </SettingsButton>
+             <SettingsButton
+               disabled={!canSync}
+@@ -1086,7 +1101,7 @@ function SharedGroups({
+           {group.held &&
+             (!group.lastSync || group.held.atMs >= group.lastSync.atMs) && (
+               <SettingsText tone="danger">
+-                {`${group.held.from}'s ${listNames(sectionLabels(group.held.sections)).toLowerCase()} looked reset by the game ${relativeTime(group.held.atMs)}, so the others kept theirs. Put ${group.held.from}'s back under Earlier versions.`}
++                {`${group.held.from}'s ${listNames(sectionLabels(group.held.sections)).toLowerCase()} looked reset by the game ${relativeTime(group.held.atMs)}, so the others kept theirs. Restore ${group.held.from}'s under Earlier versions.`}
+               </SettingsText>
+             )}
+         </div>
+@@ -1194,13 +1209,14 @@ function EarlierVersions({
+       <SettingsSectionLabel>Earlier versions</SettingsSectionLabel>
+       <SettingsText tone="muted">
+         The launcher keeps each character's settings every time the game saves
+-        them. If your UI was reset or a change went wrong, put an earlier
+-        version back.
++        them. If your UI was reset or a change went wrong, restore an earlier
++        version.
+       </SettingsText>
+       <SettingRow
+         title="Character"
+         control={
+           <SettingsSelect
++            className="w-60"
+             ariaLabel="Earlier versions of"
+             value={character}
+             options={characters.map((c) => ({ value: c.name, label: c.name }))}
+@@ -1232,7 +1248,7 @@ function EarlierVersions({
+                   disabled={busy || same}
+                   onClick={() => void restore(version)}
+                 >
+-                  Put back
++                  Restore
+                 </SettingsButton>
+               }
+             />
+diff --git a/apps/launcher/src/settings/skin.tsx b/apps/launcher/src/settings/skin.tsx
+index 0a101da0d..b87ae065f 100644
+--- a/apps/launcher/src/settings/skin.tsx
++++ b/apps/launcher/src/settings/skin.tsx
+@@ -34,6 +34,14 @@ export interface SettingListItemProps {
+   control: ReactNode;
+ }
+ 
++/** A toggle that stands out, on its own line, with one line explaining it. */
++export interface SettingHighlightToggleProps {
++  title: string;
++  description: ReactNode;
++  checked: boolean;
++  onChange: (next: boolean) => void;
++}
++
+ export interface SettingToggleProps {
+   checked: boolean;
+   disabled?: boolean;
+@@ -116,6 +124,7 @@ export interface SettingsSkin {
+   Row: ComponentType<SettingRowProps>;
+   ListItem: ComponentType<SettingListItemProps>;
+   Toggle: ComponentType<SettingToggleProps>;
++  HighlightToggle: ComponentType<SettingHighlightToggleProps>;
+   Slider: ComponentType<SettingSliderProps>;
+   SectionLabel: ComponentType<{ children: ReactNode }>;
+   SubSectionLabel: ComponentType<{ title: string; description?: ReactNode }>;
+@@ -168,6 +177,11 @@ export function SettingToggle(props: SettingToggleProps) {
+   return <Toggle {...props} />;
+ }
+ 
++export function SettingHighlightToggle(props: SettingHighlightToggleProps) {
++  const { HighlightToggle } = useSettingsSkin();
++  return <HighlightToggle {...props} />;
++}
++
+ export function SettingSlider(props: SettingSliderProps) {
+   const { Slider } = useSettingsSkin();
+   return <Slider {...props} />;
+-- 
+2.54.0
+

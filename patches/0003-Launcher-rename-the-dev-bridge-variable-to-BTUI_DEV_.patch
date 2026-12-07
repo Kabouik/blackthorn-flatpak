@@ -1,0 +1,71 @@
+From 6f7fbed2dffbb77dbb2f3aa41ab03f6ae620840d Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Mon, 7 Dec 2026 17:06:37 +0100
+Subject: [PATCH 03/12] Launcher: rename the dev bridge variable to
+ BTUI_DEV_BRIDGE
+
+---
+ apps/launcher/electron/main.ts                      | 13 +++++++++----
+ .../launcher/node-src/services/client-operations.ts |  1 +
+ 2 files changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/apps/launcher/electron/main.ts b/apps/launcher/electron/main.ts
+index 356aec8b1..8b29df9d5 100644
+--- a/apps/launcher/electron/main.ts
++++ b/apps/launcher/electron/main.ts
+@@ -197,7 +197,9 @@ async function materializeEmbeddedLauncherIcon(): Promise<string> {
+ async function installDevelopmentBridgeOverride(
+   gamePath: string,
+ ): Promise<void> {
+-  const sourceSetting = process.env.BTUI_CEF_DEV_BRIDGE?.trim();
++  const sourceSetting = (
++    process.env.BTUI_DEV_BRIDGE ?? process.env.BTUI_CEF_DEV_BRIDGE
++  )?.trim();
+   if (
+     !sourceSetting ||
+     (process.platform !== "win32" && process.platform !== "linux")
+@@ -212,7 +214,7 @@ async function installDevelopmentBridgeOverride(
+   if (path.resolve(source).toLowerCase() === destination.toLowerCase()) return;
+ 
+   await access(source).catch(() => {
+-    throw new Error(`BTUI_CEF_DEV_BRIDGE was not found: ${source}`);
++    throw new Error(`BTUI_DEV_BRIDGE was not found: ${source}`);
+   });
+   const backup = path.join(
+     path.dirname(destination),
+@@ -230,7 +232,7 @@ async function installDevelopmentBridgeOverride(
+     // Another test client can hold the DLL open. Identical bytes need no write;
+     // a different build still fails clearly until that client is closed.
+     if (sourceBytes.equals(installedBytes)) {
+-      console.info("[CEF dev] Reusing matching bridge override", {
++      console.info("[Dev bridge] Reusing matching bridge override", {
+         source,
+         destination,
+       });
+@@ -243,7 +245,10 @@ async function installDevelopmentBridgeOverride(
+   );
+   if (destinationExists && !backupExists) await copyFile(destination, backup);
+   await copyFile(source, destination);
+-  console.info("[CEF dev] Installed bridge override", { source, destination });
++  console.info("[Dev bridge] Installed bridge override", {
++    source,
++    destination,
++  });
+ }
+ 
+ // Prefer the desktop portal for Linux file choosers, including older portal
+diff --git a/apps/launcher/node-src/services/client-operations.ts b/apps/launcher/node-src/services/client-operations.ts
+index 3ac2efbb1..67cfdb40c 100644
+--- a/apps/launcher/node-src/services/client-operations.ts
++++ b/apps/launcher/node-src/services/client-operations.ts
+@@ -36,6 +36,7 @@ const DEVELOPMENT_BRIDGE_PATH = "btui_game_bridge.dll";
+ function hasDevelopmentBridgeOverride(environment?: Environment): boolean {
+   return Boolean(
+     environment?.BTUI_CEF_DEV_RUNTIME?.trim() ||
++      environment?.BTUI_DEV_BRIDGE?.trim() ||
+       environment?.BTUI_CEF_DEV_BRIDGE?.trim(),
+   );
+ }
+-- 
+2.54.0
+
