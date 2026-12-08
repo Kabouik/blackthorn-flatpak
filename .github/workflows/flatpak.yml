@@ -13,21 +13,23 @@ name: Build Flatpak
 #   build   — one job per architecture (x86_64 on ubuntu-22.04, aarch64 on
 #             ubuntu-24.04-arm), from upstream's own manifest at the tag; each
 #             uploads its .flatpak bundle as an artifact.
-#   publish — main branch only: imports both bundles into one OSTree repo, so
-#             the single published remote carries x86_64 and aarch64 and
-#             `flatpak install blackthorn com.blackthorn.daoc.Launcher` picks
-#             the user's architecture; pushes the repo to R2 and creates the
-#             GitHub release with the two bundles built by the build jobs.
-#             Runs from other refs (workflow_dispatch on a branch) build and
-#             upload artifacts but never publish or release.
+#   publish — main branch only: creates the GitHub release with the two
+#             bundles built by the build jobs. Runs from other refs
+#             (workflow_dispatch on a branch) build and upload artifacts but
+#             never release.
+#
+# The Flatpak repository is upstream's now (patch.blackthorn-daoc.com); the
+# community repository on R2 only redirects there (redirect.yml). Upstream
+# publishes no .flatpak files, so this keeps making them: each bundle's origin
+# is the official repository, so `flatpak update` after installing one updates
+# from there. The official key is not embedded: Flatpak would then require the
+# bundle itself to be signed with it.
 #
 # Release tags in this repo follow the pattern vX.Y.Z-N where vX.Y.Z is the
 # upstream launcher tag and N is the packaging revision (auto-incremented).
 #
 # Required secrets:
 #   LAUNCHER_TOKEN — a PAT with read access to daoc-blackthorn/blackthorn.
-# Optional secrets/variables for Cloudflare R2 repo publishing (flatpak update support):
-#   FLATPAK_REPO_URL (variable), CF_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
 
 on:
   push:
@@ -157,6 +159,7 @@ jobs:
       UPSTREAM_TAG: ${{ needs.release.outputs.upstream_tag }}
       OUR_TAG: ${{ needs.release.outputs.our_tag }}
       BUNDLE: Blackthorn-Launcher-${{ needs.release.outputs.our_tag }}-linux-${{ matrix.label }}.flatpak
+      OFFICIAL_REPO_URL: https://patch.blackthorn-daoc.com/flatpak/repo/
     steps:
       - name: Check out packaging repo
         uses: actions/checkout@v4
@@ -245,11 +248,10 @@ jobs:
           bundle: ${{ env.BUNDLE }}
           manifest-path: upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
           cache-key: flatpak-builder-${{ needs.release.outputs.upstream_tag }}
-          # One bundle per build: with a repository URL, the step below makes
-          # it (with the URL, for flatpak update); bundling also here doubled
-          # the job (7.5 min on x86_64, 16 on aarch64, measured 2026-12-02).
-          # The bundle is uploaded below, not by the action.
-          build-bundle: ${{ vars.FLATPAK_REPO_URL == '' }}
+          # The bundle is made below, with the official repository as its
+          # origin; bundling here as well doubled the job (7.5 min on x86_64,
+          # 16 on aarch64, measured 2026-12-02).
+          build-bundle: false
           upload-artifact: false
 
       - name: Inspect the aarch64 build
@@ -266,15 +268,12 @@ jobs:
           ostree --repo=repo checkout --user-mode --subpath=/files/lib/launcher/blackthorn-launcher "$REF" launcher-bin
           file launcher-bin/*
 
-      # The bundle with the repository URL (for flatpak update) is built here,
-      # from this job's own build repo, which holds every object of the commit;
-      # bundling from the merged repo in the publish job failed on a missing
-      # file object after the import.
-      - name: Re-bundle with repo URL for flatpak update support
-        if: vars.FLATPAK_REPO_URL != ''
+      # Installing the bundle adds the official repository as its origin, so
+      # flatpak update keeps it current from there.
+      - name: Bundle with the official repository as origin
         run: |
           flatpak build-bundle --arch=${{ matrix.arch }} \
-            --repo-url="${{ vars.FLATPAK_REPO_URL }}/repo/" \
+            --repo-url="$OFFICIAL_REPO_URL" \
             repo "$BUNDLE" com.blackthorn.daoc.Launcher
 
       - name: Upload Flatpak bundle
@@ -298,7 +297,6 @@ jobs:
     env:
       UPSTREAM_TAG: ${{ needs.release.outputs.upstream_tag }}
       OUR_TAG: ${{ needs.release.outputs.our_tag }}
-      REPO_URL: ${{ vars.FLATPAK_REPO_URL }}
     steps:
       - name: Download the bundles
         uses: actions/download-artifact@v4
@@ -306,67 +304,16 @@ jobs:
           pattern: blackthorn-launcher-flatpak-${{ needs.release.outputs.our_tag }}-*
           merge-multiple: true
 
-      # An architecture whose build failed keeps its last published bundle in
-      # the repository, so its users keep the app and get no broken update; the
-      # release names it.  Nothing built: stop.
-      - name: Keep the previous bundle of a failed architecture
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check what built
         run: |
-          built= kept=
+          built=
           for label in x64 arm64; do
-            if [ -f "Blackthorn-Launcher-${OUR_TAG}-linux-${label}.flatpak" ]; then
-              built="$built $label"; continue
-            fi
-            for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 \
-                           --json tagName --jq '.[].tagName'); do
-              if gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
-                   --pattern "*-linux-${label}.flatpak" --dir previous 2>/dev/null; then
-                kept="$kept $label:$tag"; break
-              fi
-            done
+            [ -f "Blackthorn-Launcher-${OUR_TAG}-linux-${label}.flatpak" ] && built="$built $label"
           done
           [ -n "$built" ] || { echo "::error::no architecture built"; exit 1; }
-          [ -z "$kept" ] || echo "::warning::kept previous bundles:$kept"
           echo "BUILT=$built" >> "$GITHUB_ENV"
-          echo "KEPT=$kept" >> "$GITHUB_ENV"
 
-      - name: Install flatpak
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y flatpak ostree appstream
-
-      # One repo for both architectures: a bundle carries its whole commit, so
-      # importing each arch's bundle gives app/<id>/x86_64/master and
-      # app/<id>/aarch64/master side by side under one summary.
-      - name: Merge both architectures into one OSTree repo
-        run: |
-          ls -la *.flatpak
-          ostree init --repo=repo --mode=archive
-          for bundle in Blackthorn-Launcher-*.flatpak previous/*.flatpak; do
-            [ -f "$bundle" ] || continue
-            flatpak build-import-bundle repo "$bundle"
-          done
-          ostree --repo=repo refs
-
-      - name: Publish OSTree repo to Cloudflare R2
-        if: vars.FLATPAK_REPO_URL != ''
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://${{ secrets.CF_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: |
-          flatpak build-update-repo --prune --prune-depth=2 \
-            --generate-static-deltas repo
-          printf '[Flatpak Repo]\nTitle=Blackthorn DAOC\nUrl=%s/repo/\nDescription=Community Flatpak packaging for the Blackthorn DAOC launcher\n' \
-            "$REPO_URL" > blackthorn.flatpakrepo
-          aws s3 sync repo s3://blackthorn-flatpak/repo \
-            --endpoint-url "$R2_ENDPOINT" --delete --no-progress
-          aws s3 cp blackthorn.flatpakrepo s3://blackthorn-flatpak/blackthorn.flatpakrepo \
-            --endpoint-url "$R2_ENDPOINT"
-
-      # The downloaded bundles already embed the repository URL (build job).
+      # The downloaded bundles already have the official repository as origin.
       - name: Publish bundles to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -386,27 +333,23 @@ jobs:
                   | sort_by(.createdAt) | reverse | .[0].tagName // empty")
 
           {
-            echo "Flatpak packaging of upstream launcher ${UPSTREAM_TAG}, for x86_64 and aarch64."
+            echo "Flatpak bundles of upstream launcher ${UPSTREAM_TAG}, for x86_64 and aarch64."
             echo ""
-            if [ -n "$REPO_URL" ]; then
-              echo "**Via repository (recommended, picks your architecture):**"
-              echo '```'
-              echo "flatpak remote-add --user blackthorn ${REPO_URL}/blackthorn.flatpakrepo"
-              echo "flatpak install --user blackthorn com.blackthorn.daoc.Launcher"
-              echo '```'
-              echo "Then use \`flatpak update\` to stay current."
-              echo ""
-              echo "**Via bundle:**"
-            else
-              echo "**Install:**"
-            fi
+            echo "**Recommended: the official repository** (picks your architecture, updates with \`flatpak update\`):"
+            echo '```'
+            echo "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo"
+            echo "flatpak remote-add --user --if-not-exists blackthorn-daoc https://patch.blackthorn-daoc.com/flatpak/blackthorn.flatpakrepo"
+            echo "flatpak install --user blackthorn-daoc com.blackthorn.daoc.Launcher"
+            echo '```'
+            echo ""
+            echo "**Or a bundle** (then updates from the official repository):"
             echo '```'
             [ -f "$BUNDLE_X64" ] && echo "flatpak install --user ${BUNDLE_X64}    # x86_64"
             [ -f "$BUNDLE_ARM64" ] && echo "flatpak install --user ${BUNDLE_ARM64}  # aarch64"
             echo '```'
-            for k in $KEPT; do
-              echo ""
-              echo "The ${k%%:*} build failed; that architecture stays on ${k#*:}."
+            echo "It updates from the official repository without signature checks; README explains how to turn them on."
+            for label in x64 arm64; do
+              case " $BUILT " in *" $label "*) ;; *) echo ""; echo "The ${label} build failed: no ${label} bundle this time.";; esac
             done
 
             if [ -n "$PREV_UPSTREAM_TAG" ]; then

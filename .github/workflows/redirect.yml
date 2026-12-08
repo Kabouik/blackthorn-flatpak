@@ -1,0 +1,82 @@
+name: Redirect to the official repository
+
+# The launcher's Flatpak is now built and published upstream, at
+# patch.blackthorn-daoc.com. This replaces the community repository on R2 with
+# one that redirects there: its summary carries the official URL and signing
+# key, so the next `flatpak update` of anyone using this repository (added
+# with remote-add, or by installing one of our bundles) switches their remote
+# to the official one and updates from it. Nothing has to be reinstalled.
+#
+# The last community build stays in the repository, so a client that reads
+# the summary before following the redirect still finds its ref.
+#
+# Required secrets: CF_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+# Required variable: FLATPAK_REPO_URL (the public URL of the R2 bucket)
+
+on:
+  workflow_dispatch:
+    inputs:
+      official_url:
+        description: 'Official Flatpak repository'
+        required: true
+        default: 'https://patch.blackthorn-daoc.com/flatpak'
+      last_release:
+        description: 'Our last release, kept in the repository'
+        required: true
+        default: 'launcher-v0.30.165-1'
+
+permissions:
+  contents: read
+
+jobs:
+  redirect:
+    name: Redirect the R2 repository
+    runs-on: ubuntu-24.04
+    env:
+      OFFICIAL_URL: ${{ inputs.official_url }}
+      LAST_RELEASE: ${{ inputs.last_release }}
+    steps:
+      - name: Install flatpak
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y flatpak ostree
+
+      # The official .flatpakrepo holds the repository URL and the public key
+      # its commits and summary are signed with.
+      - name: Fetch the official repository file and key
+        run: |
+          curl -fsSL "$OFFICIAL_URL/blackthorn.flatpakrepo" -o official.flatpakrepo
+          grep -v '^GPGKey=' official.flatpakrepo
+          grep -qx "Url=$OFFICIAL_URL/repo/" official.flatpakrepo
+          sed -n 's/^GPGKey=//p' official.flatpakrepo | base64 -d > official.gpg
+          gpg --show-keys official.gpg
+
+      - name: Download our last release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$LAST_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern '*.flatpak'
+          ls -la *.flatpak
+
+      - name: Build the redirecting repository
+        run: |
+          ostree init --repo=repo --mode=archive
+          for bundle in *.flatpak; do flatpak build-import-bundle repo "$bundle"; done
+          flatpak build-update-repo --title='Blackthorn DAoC' \
+            --redirect-url="$OFFICIAL_URL/repo/" --gpg-import=official.gpg repo
+          ostree --repo=repo refs
+          grep -a -c "$OFFICIAL_URL/repo/" repo/summary
+
+      # The repository file on R2 becomes the official one too, so following
+      # the old install instructions adds the official repository directly.
+      - name: Publish to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CF_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          aws s3 sync repo s3://blackthorn-flatpak/repo \
+            --endpoint-url "$R2_ENDPOINT" --delete --no-progress
+          aws s3 cp official.flatpakrepo s3://blackthorn-flatpak/blackthorn.flatpakrepo \
+            --endpoint-url "$R2_ENDPOINT"
