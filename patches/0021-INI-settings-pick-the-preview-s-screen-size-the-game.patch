@@ -1,0 +1,166 @@
+From 4cb1b34958ee34a2dbf7d2d0b9fbef880e7444ef Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Tue, 8 Dec 2026 03:26:04 +0100
+Subject: [PATCH 21/21] INI settings: pick the preview's screen size, the
+ game's by default
+
+---
+ apps/launcher/src/settings/iniCopyPanel.tsx   | 33 +++++++++++++----
+ .../src/settings/iniLayoutPreview.tsx         | 36 ++++++++++++++-----
+ 2 files changed, 53 insertions(+), 16 deletions(-)
+
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 18cfa2dad..e3c86fba8 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -4,7 +4,7 @@ import { isCefInGame } from "../http/http";
+ import { invoke } from "../runtime";
+ import { MdContentCopy } from "react-icons/md";
+ 
+-import { IniLayoutPreview } from "./iniLayoutPreview";
++import { IniLayoutPreview, PREVIEW_SCREENS } from "./iniLayoutPreview";
+ import { ask as confirm } from "../runtime/dialog";
+ import {
+   SettingHighlightToggle,
+@@ -394,6 +394,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   const [presetName, setPresetName] = useState("");
+   // Collapsed until asked for: it is tall.
+   const [showPreview, setShowPreview] = useState(false);
++  const [previewScreen, setPreviewScreen] = useState("");
+   const [recent, setRecent] = useState("");
+   const [preset, setPreset] = useState("");
+ 
+@@ -946,16 +947,34 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+             style={{ ...ROW, justifyContent: "space-between" }}
+           >
+             <SettingsSubSectionLabel title="Preview" />
+-            <SettingsButton
+-              className="settings-icon-btn"
+-              onClick={() => setShowPreview(!showPreview)}
+-            >
+-              {showPreview ? "Hide" : "Show"}
+-            </SettingsButton>
++            <div className="settings-action-row" style={ROW}>
++              {showPreview && (
++                <SettingsSelect
++                  className="w-44"
++                  ariaLabel="Screen size of the preview"
++                  value={previewScreen}
++                  options={[
++                    { value: "", label: "Game resolution" },
++                    ...PREVIEW_SCREENS.map((size) => ({
++                      value: size,
++                      label: size.replace("x", "×"),
++                    })),
++                  ]}
++                  onChange={setPreviewScreen}
++                />
++              )}
++              <SettingsButton
++                className="settings-icon-btn"
++                onClick={() => setShowPreview(!showPreview)}
++              >
++                {showPreview ? "Hide" : "Show"}
++              </SettingsButton>
++            </div>
+           </div>
+           {showPreview && (
+             <IniLayoutPreview
+               source={source}
++              screen={previewScreen}
+               chosen={available
+                 .filter((choice) => choices.includes(choice.id))
+                 .map((choice) => choice.id)}
+diff --git a/apps/launcher/src/settings/iniLayoutPreview.tsx b/apps/launcher/src/settings/iniLayoutPreview.tsx
+index e9de2a1d4..fdac70519 100644
+--- a/apps/launcher/src/settings/iniLayoutPreview.tsx
++++ b/apps/launcher/src/settings/iniLayoutPreview.tsx
+@@ -36,6 +36,17 @@ const MACRO = 52;
+ // A quickbar of ten slots, at 1920×1080.
+ const SLOT = 36;
+ const DIMMED = 0.25;
++/** Screen sizes the preview can be drawn at; "" is the game's own. */
++export const PREVIEW_SCREENS = [
++  "1280x720",
++  "1600x900",
++  "1920x1080",
++  "1920x1200",
++  "2560x1080",
++  "2560x1440",
++  "3440x1440",
++  "3840x2160",
++];
+ 
+ function box(
+   item: { x: number; y: number; width: number; height: number },
+@@ -53,24 +64,27 @@ function box(
+ export function IniLayoutPreview({
+   source,
+   chosen,
++  screen,
+ }: {
+   source: IniCopySource | null;
++  /** "1920x1080" to draw at another size than the game's (user.dat). */
++  screen: string;
+   /** The chosen setting groups (layout, chat, quickbars…). */
+   chosen: string[];
+ }) {
+-  const [layout, setLayout] = useState<IniLayout | null>(null);
++  const [fetched, setFetched] = useState<IniLayout | null>(null);
+   const [scale, setScale] = useState(0);
+   const frame = useRef<HTMLDivElement>(null);
+   const { iconVersion } = useIconVersion();
+ 
+   const key = source ? JSON.stringify(source) : "";
+   useEffect(() => {
+-    setLayout(null);
++    setFetched(null);
+     if (!source || (source.kind === "code" && !source.code)) return;
+     let current = true;
+     invoke<IniLayout>("preview_ini_layout", { source })
+       .then((next) => {
+-        if (current) setLayout(next);
++        if (current) setFetched(next);
+       })
+       .catch(() => undefined);
+     return () => {
+@@ -80,16 +94,23 @@ export function IniLayoutPreview({
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [key]);
+ 
++  const [screenWidth, screenHeight] = screen.split("x").map(Number);
++  const layout =
++    fetched && screen
++      ? { ...fetched, width: screenWidth, height: screenHeight }
++      : fetched;
++
+   // Pixel size of one game pixel, for the icons and labels.
++  const width = layout?.width ?? 0;
+   useEffect(() => {
+     const element = frame.current;
+-    if (!element || !layout) return;
+-    const update = () => setScale(element.clientWidth / layout.width);
++    if (!element || !width) return;
++    const update = () => setScale(element.clientWidth / width);
+     update();
+     const observer = new ResizeObserver(update);
+     observer.observe(element);
+     return () => observer.disconnect();
+-  }, [layout]);
++  }, [width, fetched]);
+ 
+   if (!layout) return null;
+   const has = (id: string) => chosen.includes(id);
+@@ -217,9 +238,6 @@ export function IniLayoutPreview({
+             {name}
+           </span>
+         ))}
+-        <span style={{ opacity: 0.5 }}>
+-          {layout.width}×{layout.height}
+-        </span>
+       </div>
+     </div>
+   );
+-- 
+2.54.0
+

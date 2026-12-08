@@ -1,7 +1,7 @@
-From cff2f9eadcdefe2dae860147ef791e12d7b05116 Mon Sep 17 00:00:00 2001
+From a9529c70be43d8a08cf9f425b4e4345ec4045494 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Sun, 6 Dec 2026 18:02:34 +0100
-Subject: [PATCH 08/19] Flatpak: Kron4ek's WoW64 Proton Wine on x86_64
+Subject: [PATCH 08/21] Flatpak: Kron4ek's WoW64 Proton Wine on x86_64
 
 ---
  .../flatpak/com.blackthorn.daoc.Launcher.yml    | 10 +++++-----

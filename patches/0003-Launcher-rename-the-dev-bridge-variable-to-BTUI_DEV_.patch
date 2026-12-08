@@ -1,7 +1,7 @@
-From 3757f4de921f8a13acd6ffa89ac26f1b63779932 Mon Sep 17 00:00:00 2001
+From 5bc289db0a9f98f23db3efaa0dc8f34f5c994069 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 17:06:37 +0100
-Subject: [PATCH 03/19] Launcher: rename the dev bridge variable to
+Subject: [PATCH 03/21] Launcher: rename the dev bridge variable to
  BTUI_DEV_BRIDGE
 
 ---

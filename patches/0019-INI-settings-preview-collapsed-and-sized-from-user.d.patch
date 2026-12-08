@@ -1,7 +1,7 @@
-From 4ae2a8aa9abf231829bb361d8b698bcd84f87bd4 Mon Sep 17 00:00:00 2001
+From 891b432d43ebb01dcfb39514d42bf84c7bcfda61 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 03:18:13 +0100
-Subject: [PATCH 19/19] INI settings: preview collapsed and sized from
+Subject: [PATCH 19/21] INI settings: preview collapsed and sized from
  user.dat; sync groups list members with a cross; aligned rows, icon copy
  button
 

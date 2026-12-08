@@ -1,0 +1,43 @@
+From 88515816c46d0f2d237562cecaafd3a848f704c7 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Tue, 8 Dec 2026 03:19:06 +0100
+Subject: [PATCH 20/21] INI settings: number the copy steps
+
+---
+ apps/launcher/src/settings/iniCopyPanel.tsx | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 5700bdaab..18cfa2dad 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -879,7 +879,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         Copy UI elements configurations between characters.
+       </SettingsText>
+ 
+-      <SettingsSubSectionLabel title="Copy from (pick one)" />
++      <SettingsSubSectionLabel title="1. Copy from (pick one)" />
+       <Choices options={kindOptions} value={kind} onChange={chooseKind} />
+       {kind === "code" && (
+         <SettingsTextInput
+@@ -917,7 +917,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+ 
+       {source && (kind !== "code" || codeInfo) && (
+         <>
+-          <SettingsSubSectionLabel title="UI elements" />
++          <SettingsSubSectionLabel title="2. Pick UI elements" />
+           {available.length > 0 ? (
+             <SettingsToggleGrid
+               items={allChoices.map((choice) => ({
+@@ -962,7 +962,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+             />
+           )}
+ 
+-          <SettingsSubSectionLabel title="Copy to (pick one)" />
++          <SettingsSubSectionLabel title="3. Copy to (pick one)" />
+           <Choices
+             options={toOptions}
+             value={copyTo}
+-- 
+2.54.0
+

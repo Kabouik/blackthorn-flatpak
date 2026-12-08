@@ -1,7 +1,7 @@
-From 022ba9cbc201b52d039b3cd016cdfa9ea726b439 Mon Sep 17 00:00:00 2001
+From 463541b2da97e5735175c5bbeda636d816461bc5 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 02:29:14 +0100
-Subject: [PATCH 18/19] INI settings: layout preview with quickbar icons; Copy
+Subject: [PATCH 18/21] INI settings: layout preview with quickbar icons; Copy
  from and Copy to as Character, Preset or Share code; sync groups, recent
  actions and presets on one line each
 

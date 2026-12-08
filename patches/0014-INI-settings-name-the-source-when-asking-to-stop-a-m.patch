@@ -1,7 +1,7 @@
-From d3f487fa4e652b2347510d46616bb9ce8a74841d Mon Sep 17 00:00:00 2001
+From 974431268837ad77839bec12f6e0de55ad7ebf60 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 00:04:59 +0100
-Subject: [PATCH 14/19] INI settings: name the source when asking to stop a
+Subject: [PATCH 14/21] INI settings: name the source when asking to stop a
  match; titles in game confirmations
 
 ---

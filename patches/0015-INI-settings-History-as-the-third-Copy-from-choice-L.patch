@@ -1,7 +1,7 @@
-From 601c9105f85e85e3dfab39b675a59e83e2281525 Mon Sep 17 00:00:00 2001
+From f0a841afc9029d34aab0693f8a92e9b707c21d1b Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 00:13:11 +0100
-Subject: [PATCH 15/19] INI settings: History as the third Copy from choice
+Subject: [PATCH 15/21] INI settings: History as the third Copy from choice
  (Latest first); Earlier versions section removed
 
 ---
