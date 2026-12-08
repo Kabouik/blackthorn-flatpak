@@ -1,0 +1,435 @@
+From 4ae2a8aa9abf231829bb361d8b698bcd84f87bd4 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Tue, 8 Dec 2026 03:18:13 +0100
+Subject: [PATCH 19/19] INI settings: preview collapsed and sized from
+ user.dat; sync groups list members with a cross; aligned rows, icon copy
+ button
+
+---
+ apps/launcher/node-src/integration.ts         |  15 +-
+ .../node-src/services/ini-layout.test.ts      |  12 +-
+ apps/launcher/node-src/services/ini-layout.ts |  18 +-
+ apps/launcher/src/Login.css                   |   9 +
+ apps/launcher/src/settings/iniCopyPanel.tsx   | 164 +++++++++++-------
+ .../src/settings/iniLayoutPreview.tsx         |   1 +
+ 6 files changed, 154 insertions(+), 65 deletions(-)
+
+diff --git a/apps/launcher/node-src/integration.ts b/apps/launcher/node-src/integration.ts
+index dafa4635c..f7d44071a 100644
+--- a/apps/launcher/node-src/integration.ts
++++ b/apps/launcher/node-src/integration.ts
+@@ -23,7 +23,7 @@ import {
+ import type { ChildProcess } from "node:child_process";
+ import { watch } from "node:fs";
+ import { readFile, stat } from "node:fs/promises";
+-import { readIniLayout } from "./services/ini-layout.ts";
++import { readIniLayout, readScreenSize } from "./services/ini-layout.ts";
+ import path from "node:path";
+ import { ClientMapImages } from "./services/client-map-images.ts";
+ import {
+@@ -1228,8 +1228,17 @@ export function createLauncherServiceHandlers(
+       };
+     },
+     /** Where the source's windows and quickbars are, for the preview. */
+-    previewIniLayout: async (source: IniCopySource) =>
+-      readIniLayout(await readSource({ ...(await iniPaths()), source })),
++    previewIniLayout: async (source: IniCopySource) => {
++      const paths = await iniPaths();
++      const userDat = await readFile(
++        path.join(paths.iniDirectory, "user.dat"),
++        "latin1",
++      ).catch(() => "");
++      return readIniLayout(
++        await readSource({ ...paths, source }),
++        readScreenSize(userDat),
++      );
++    },
+     previewIniShareCode: async (code: string) => {
+       const shared = decodeShareCode(code);
+       const text = [...shared.sections.values()].join("\n");
+diff --git a/apps/launcher/node-src/services/ini-layout.test.ts b/apps/launcher/node-src/services/ini-layout.test.ts
+index 14998076c..79a9169ac 100644
+--- a/apps/launcher/node-src/services/ini-layout.test.ts
++++ b/apps/launcher/node-src/services/ini-layout.test.ts
+@@ -1,7 +1,7 @@
+ import assert from "node:assert/strict";
+ import test from "node:test";
+ 
+-import { readIniLayout } from "./ini-layout.ts";
++import { readIniLayout, readScreenSize } from "./ini-layout.ts";
+ 
+ test("windows, chat tabs and quickbar slots are read from the INI", () => {
+   const layout = readIniLayout(
+@@ -29,3 +29,13 @@ test("windows, chat tabs and quickbar slots are read from the INI", () => {
+   assert.equal(layout.quickbars[0]?.slots[0]?.icon, 792);
+   assert.equal(layout.quickbars[0]?.slots[1], null);
+ });
++
++test("the screen size comes from user.dat when there is one", () => {
++  const screen = readScreenSize(
++    "[keyboard]\r\nkey00=1\r\n[main]\r\nscreen_height=1440\r\nscreen_width=2560\r\n",
++  );
++  assert.deepEqual(screen, { width: 2560, height: 1440 });
++  const layout = readIniLayout("[Panels]\r\nStats=10,10\r\n", screen);
++  assert.deepEqual([layout.width, layout.height], [2560, 1440]);
++  assert.equal(readScreenSize(""), null);
++});
+diff --git a/apps/launcher/node-src/services/ini-layout.ts b/apps/launcher/node-src/services/ini-layout.ts
+index fb8982dfb..f77a22d2b 100644
+--- a/apps/launcher/node-src/services/ini-layout.ts
++++ b/apps/launcher/node-src/services/ini-layout.ts
+@@ -80,7 +80,20 @@ function numbers(value: string): number[] {
+   return value.split(",").map((part) => Number(part.trim()));
+ }
+ 
+-export function readIniLayout(text: string): IniLayout {
++/** The game's resolution, `[main] screen_width` and `screen_height` in user.dat. */
++export function readScreenSize(
++  userDat: string,
++): { width: number; height: number } | null {
++  const main = entries(extractNamedSection(userDat, "main"));
++  const width = Number(main.get("screen_width"));
++  const height = Number(main.get("screen_height"));
++  return width > 0 && height > 0 ? { width, height } : null;
++}
++
++export function readIniLayout(
++  text: string,
++  screen?: { width: number; height: number } | null,
++): IniLayout {
+   const panels = entries(extractNamedSection(text, "Panels"));
+   const windows: LayoutWindow[] = [];
+   for (const [key, size] of Object.entries(WINDOWS)) {
+@@ -135,7 +148,8 @@ export function readIniLayout(text: string): IniLayout {
+     quickbars.push({ name: section, x, y, slots });
+   }
+ 
+-  // The smallest common screen everything fits on.
++  if (screen) return { ...screen, windows, chats, quickbars };
++  // Without user.dat: the smallest common screen everything fits on.
+   const right = Math.max(
+     0,
+     ...windows.map((w) => w.x + w.width),
+diff --git a/apps/launcher/src/Login.css b/apps/launcher/src/Login.css
+index 56e04ea0a..0857eddcf 100644
+--- a/apps/launcher/src/Login.css
++++ b/apps/launcher/src/Login.css
+@@ -5033,6 +5033,15 @@
+   min-width: 140px;
+ }
+ 
++/* A small button holding an icon or a short word. */
++.settings-mini-action-btn.settings-icon-btn {
++  min-width: 0;
++  padding: 0.4rem 0.6rem;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++}
++
+ /* Compact form fields, for the settings tables that pack several per row. */
+ .settings-field {
+   width: 100%;
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 4298f327e..5700bdaab 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
+ 
+ import { isCefInGame } from "../http/http";
+ import { invoke } from "../runtime";
++import { MdContentCopy } from "react-icons/md";
++
+ import { IniLayoutPreview } from "./iniLayoutPreview";
+ import { ask as confirm } from "../runtime/dialog";
+ import {
+@@ -174,6 +176,18 @@ export function settingChoices(sourceSections: string[]): SettingChoice[] {
+ const DEFAULT_CHOICES = INI_SETTING_GROUPS.filter((g) => g.on).map((g) => g.id);
+ const CHOICES_KEY = "bt.iniCopy.choices";
+ const TARGETS_SHOWN = 45;
++// A row of buttons and fields, centred on one line.
++const ROW = {
++  display: "flex",
++  flexWrap: "wrap",
++  gap: 6,
++  alignItems: "center",
++  marginTop: "0.5rem",
++} as const;
++// A drop-down beside buttons: as tall as they are.
++const ROW_SELECT = "min-w-0 flex-1 [&>button]:h-9";
++// Light text that reads on both settings windows' dark backgrounds.
++const LIGHT = "rgba(220, 210, 195, 0.9)";
+ // Copy from's drop-downs: as wide as the column and as tall as a button.
+ const BIG_SELECT = "w-full [&>button]:h-9 [&>button]:text-[0.85rem]";
+ // Every setting a character can have, so missing ones show greyed out.
+@@ -378,6 +392,8 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     null,
+   );
+   const [presetName, setPresetName] = useState("");
++  // Collapsed until asked for: it is tall.
++  const [showPreview, setShowPreview] = useState(false);
+   const [recent, setRecent] = useState("");
+   const [preset, setPreset] = useState("");
+ 
+@@ -863,7 +879,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         Copy UI elements configurations between characters.
+       </SettingsText>
+ 
+-      <SettingsSubSectionLabel title="Copy from" />
++      <SettingsSubSectionLabel title="Copy from (pick one)" />
+       <Choices options={kindOptions} value={kind} onChange={chooseKind} />
+       {kind === "code" && (
+         <SettingsTextInput
+@@ -925,15 +941,28 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+             />
+           )}
+ 
+-          <SettingsSubSectionLabel title="Preview" />
+-          <IniLayoutPreview
+-            source={source}
+-            chosen={available
+-              .filter((choice) => choices.includes(choice.id))
+-              .map((choice) => choice.id)}
+-          />
++          <div
++            className="settings-action-row"
++            style={{ ...ROW, justifyContent: "space-between" }}
++          >
++            <SettingsSubSectionLabel title="Preview" />
++            <SettingsButton
++              className="settings-icon-btn"
++              onClick={() => setShowPreview(!showPreview)}
++            >
++              {showPreview ? "Hide" : "Show"}
++            </SettingsButton>
++          </div>
++          {showPreview && (
++            <IniLayoutPreview
++              source={source}
++              chosen={available
++                .filter((choice) => choices.includes(choice.id))
++                .map((choice) => choice.id)}
++            />
++          )}
+ 
+-          <SettingsSubSectionLabel title="Copy to" />
++          <SettingsSubSectionLabel title="Copy to (pick one)" />
+           <Choices
+             options={toOptions}
+             value={copyTo}
+@@ -942,7 +971,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+ 
+           {copyTo === "character" && (
+             <>
+-              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
++              <div className="settings-action-row" style={ROW}>
+                 <SettingsButton
+                   disabled={busy || shown.length === 0}
+                   onClick={() => {
+@@ -1024,7 +1053,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+                   Copying quickbars to {name} replaces its match to level.
+                 </SettingsText>
+               ))}
+-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
++              <div className="settings-action-row" style={ROW}>
+                 <SettingsButton disabled={!canCopy} onClick={() => void copy()}>
+                   {busy ? "Working…" : "Confirm"}
+                 </SettingsButton>
+@@ -1047,7 +1076,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+           )}
+ 
+           {copyTo === "preset" && (
+-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
++            <div className="settings-action-row" style={ROW}>
+               <SettingsTextInput
+                 ariaLabel="Preset name"
+                 placeholder="Preset name"
+@@ -1064,7 +1093,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+           )}
+ 
+           {copyTo === "code" && (
+-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
++            <div className="settings-action-row" style={ROW}>
+               <SettingsTextInput
+                 ariaLabel="Share code"
+                 placeholder={ready ? "Making the code…" : "Choose UI elements"}
+@@ -1072,10 +1101,11 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+                 onChange={() => undefined}
+               />
+               <SettingsButton
++                className="settings-icon-btn"
+                 disabled={!shareCode}
+                 onClick={() => void copyShareCode()}
+               >
+-                Copy
++                <MdContentCopy aria-label="Copy the code" />
+               </SettingsButton>
+             </div>
+           )}
+@@ -1103,9 +1133,9 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+       {chosenRecent && (
+         <>
+           <SettingsSectionLabel>Recent actions</SettingsSectionLabel>
+-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
++          <div className="settings-action-row" style={ROW}>
+             <SettingsSelect
+-              className="min-w-0 flex-1"
++              className={ROW_SELECT}
+               listWidth={520}
+               ariaLabel="Recent copies"
+               value={chosenRecent.id}
+@@ -1126,7 +1156,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         <>
+           <SettingsSectionLabel>Presets</SettingsSectionLabel>
+           {renaming?.name === chosenPreset.name ? (
+-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
++            <div className="settings-action-row" style={ROW}>
+               <SettingsTextInput
+                 ariaLabel={`New name for ${chosenPreset.displayName}`}
+                 placeholder="Preset name"
+@@ -1148,9 +1178,9 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+               </SettingsButton>
+             </div>
+           ) : (
+-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
++            <div className="settings-action-row" style={ROW}>
+               <SettingsSelect
+-                className="min-w-0 flex-1"
++                className={ROW_SELECT}
+                 listWidth={520}
+                 ariaLabel="Presets"
+                 value={chosenPreset.name}
+@@ -1193,7 +1223,7 @@ function Choices<T extends string>({
+   onChange: (value: T) => void;
+ }) {
+   return (
+-    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
++    <div className="settings-action-row" style={ROW}>
+       {options.map((option) => (
+         <SettingsButton
+           key={option.value}
+@@ -1305,8 +1335,6 @@ function SharedGroups({
+   setLines,
+   refresh,
+ }: SectionProps & { groups: IniShareGroup[] }) {
+-  // The member each group's Remove takes out.
+-  const [removing, setRemoving] = useState<Record<string, string>>({});
+   if (groups.length === 0) return null;
+ 
+   // A group needs two members: taking out one of the last two ends it.
+@@ -1357,45 +1385,63 @@ function SharedGroups({
+         other characters in the group.
+       </SettingsText>
+       {groups.map((group) => (
+-        <div key={group.id}>
+-          <SettingsListItem
+-            title={`${listNames(group.members)} · ${listNames(sectionLabels(group.sections))}`}
+-            description={
+-              group.lastSync
+-                ? `last shared from ${group.lastSync.from} ${relativeTime(group.lastSync.atMs)}`
+-                : undefined
+-            }
+-            control={
+-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+-                <span style={{ fontSize: "0.72rem", opacity: 0.8 }}>
+-                  Autojoin new characters
+-                </span>
+-                <SettingToggle
+-                  checked={group.includeNew}
+-                  disabled={busy}
+-                  ariaLabel={`New characters join ${listNames(group.members)}`}
+-                  onChange={(next) => void setAutojoin(group, next)}
+-                />
+-                <SettingsSelect
+-                  className="w-36"
+-                  ariaLabel={`Remove from ${listNames(group.members)}`}
+-                  value={removing[group.id] ?? group.members[0]}
+-                  options={group.members.map((m) => ({ value: m, label: m }))}
+-                  onChange={(member) =>
+-                    setRemoving({ ...removing, [group.id]: member })
+-                  }
+-                />
+-                <SettingsButton
++        <div key={group.id} className="settings-block px-1 py-1">
++          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
++            {group.members.map((member) => (
++              <span
++                key={member}
++                style={{
++                  display: "inline-flex",
++                  alignItems: "center",
++                  gap: 6,
++                  padding: "2px 4px 2px 8px",
++                  border: "1px solid rgba(255, 255, 255, 0.18)",
++                  borderRadius: 3,
++                  color: LIGHT,
++                  fontSize: "0.8rem",
++                }}
++              >
++                {member}
++                <button
++                  type="button"
+                   disabled={busy}
+-                  onClick={() =>
+-                    void remove(group, removing[group.id] ?? group.members[0])
+-                  }
++                  aria-label={`Take ${member} out of the group`}
++                  onClick={() => void remove(group, member)}
++                  style={{
++                    background: "none",
++                    border: "none",
++                    color: LIGHT,
++                    cursor: "pointer",
++                    padding: "0 2px",
++                    opacity: 0.7,
++                  }}
+                 >
+-                  Remove
+-                </SettingsButton>
+-              </div>
+-            }
+-          />
++                  ×
++                </button>
++              </span>
++            ))}
++          </div>
++          <SettingsText tone="muted">
++            {[
++              listNames(sectionLabels(group.sections)),
++              group.lastSync
++                ? `last shared from ${group.lastSync.from} ${relativeTime(group.lastSync.atMs)}`
++                : null,
++            ]
++              .filter(Boolean)
++              .join(" · ")}
++          </SettingsText>
++          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
++            <SettingToggle
++              checked={group.includeNew}
++              disabled={busy}
++              ariaLabel={`New characters join ${listNames(group.members)}`}
++              onChange={(next) => void setAutojoin(group, next)}
++            />
++            <span style={{ color: LIGHT, fontSize: "0.8rem" }}>
++              Autojoin on new characters
++            </span>
++          </div>
+           {group.held &&
+             (!group.lastSync || group.held.atMs >= group.lastSync.atMs) && (
+               <SettingsText tone="danger">
+diff --git a/apps/launcher/src/settings/iniLayoutPreview.tsx b/apps/launcher/src/settings/iniLayoutPreview.tsx
+index 0e8f17aba..e9de2a1d4 100644
+--- a/apps/launcher/src/settings/iniLayoutPreview.tsx
++++ b/apps/launcher/src/settings/iniLayoutPreview.tsx
+@@ -209,6 +209,7 @@ export function IniLayoutPreview({
+           gap: "0 0.75rem",
+           marginTop: 4,
+           fontSize: "0.72rem",
++          color: "rgba(220, 210, 195, 0.9)",
+         }}
+       >
+         {others.map(([id, name]) => (
+-- 
+2.54.0
+

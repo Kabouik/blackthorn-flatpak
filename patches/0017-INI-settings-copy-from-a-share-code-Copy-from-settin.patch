@@ -1,7 +1,7 @@
-From ca6f36520939a88f7fa3cb41bd73a44732a4e251 Mon Sep 17 00:00:00 2001
+From 4aa3f4f2dd89b11cdbea155ef18f4ba4f1b813d7 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 01:17:49 +0100
-Subject: [PATCH 17/18] INI settings: copy from a share code; Copy from,
+Subject: [PATCH 17/19] INI settings: copy from a share code; Copy from,
  settings, save, copy to in that order; Keep in sync asks first; clearer
  wording
 

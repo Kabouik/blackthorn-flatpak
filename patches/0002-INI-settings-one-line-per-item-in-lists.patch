@@ -1,7 +1,7 @@
-From d8ff355c701c313209b4ef90733b067154a81efb Mon Sep 17 00:00:00 2001
+From ba33f98b6f7fd566064441b7c77585ce0c5ea38c Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 13:39:32 +0100
-Subject: [PATCH 02/18] INI settings: one line per item in lists
+Subject: [PATCH 02/19] INI settings: one line per item in lists
 
 ---
  apps/launcher/src/Login.css                   | 13 ++++++++++++
