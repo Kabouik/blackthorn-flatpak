@@ -1,7 +1,7 @@
-From d95eb42595dbe176472f4b58e077abad1fe96a94 Mon Sep 17 00:00:00 2001
+From 0f756ace79e90e539b3e46ec5586d9fbd70a2af1 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 19:25:27 +0100
-Subject: [PATCH 04/16] Quickbars: ignore level matches made before matching
+Subject: [PATCH 04/17] Quickbars: ignore level matches made before matching
  was a choice
 
 ---

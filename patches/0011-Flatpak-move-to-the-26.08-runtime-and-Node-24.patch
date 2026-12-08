@@ -1,7 +1,7 @@
-From 0cb54ee995ed61fa86ff893d65d0105f58630de6 Mon Sep 17 00:00:00 2001
+From b20056611a944d660d7fb2a14e0606bbdcf91be3 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 20:36:26 +0100
-Subject: [PATCH 11/16] Flatpak: move to the 26.08 runtime and Node 24
+Subject: [PATCH 11/17] Flatpak: move to the 26.08 runtime and Node 24
 
 ---
  .github/workflows/launcher-electron-release.yml      |  8 ++++----

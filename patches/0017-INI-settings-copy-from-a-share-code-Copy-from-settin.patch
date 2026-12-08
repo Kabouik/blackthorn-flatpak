@@ -1,0 +1,966 @@
+From bb9ce4d744950f2dfcd5c539070b30708c3aac15 Mon Sep 17 00:00:00 2001
+From: Mathieu <mlaparie@disr.it>
+Date: Tue, 8 Dec 2026 01:17:49 +0100
+Subject: [PATCH 17/17] INI settings: copy from a share code; Copy from,
+ settings, save, copy to in that order; Keep in sync asks first; clearer
+ wording
+
+---
+ apps/launcher/electron/main.ts                |  54 +-
+ apps/launcher/node-src/integration.ts         |   4 +-
+ apps/launcher/node-src/services/ini-copy.ts   |   9 +-
+ apps/launcher/src/Login.css                   |   5 +
+ .../launcher/src/btui/ingamesettings/skin.tsx |   1 +
+ apps/launcher/src/login/settingsSkin.tsx      |   1 +
+ apps/launcher/src/settings/iniCopyPanel.tsx   | 577 +++++++++---------
+ apps/launcher/src/settings/skin.tsx           |   2 +
+ 8 files changed, 318 insertions(+), 335 deletions(-)
+
+diff --git a/apps/launcher/electron/main.ts b/apps/launcher/electron/main.ts
+index 8b29df9d5..cfc51c390 100644
+--- a/apps/launcher/electron/main.ts
++++ b/apps/launcher/electron/main.ts
+@@ -1535,34 +1535,32 @@ async function registerServiceCommands(): Promise<void> {
+           : {},
+     });
+   });
+-  registerCommand("copy_ini_settings", (args) => {
+-    const source = args.source as {
++  // What settings are copied or shared from, as the settings panel sends it.
++  const iniCopySource = (value: unknown): IniCopySource | null => {
++    const source = value as {
+       kind?: unknown;
+       name?: unknown;
+       version?: unknown;
++      code?: unknown;
+     } | null;
+-    if (
+-      !source ||
+-      (source.kind !== "character" &&
+-        source.kind !== "snapshot" &&
+-        source.kind !== "history") ||
+-      typeof source.name !== "string" ||
+-      (source.kind === "history" && typeof source.version !== "string")
+-    )
+-      throw new Error("Choose what to copy from.");
++    if (!source || typeof source.name !== "string") return null;
++    if (source.kind === "character" || source.kind === "snapshot")
++      return { kind: source.kind, name: source.name };
++    if (source.kind === "history" && typeof source.version === "string")
++      return { kind: "history", name: source.name, version: source.version };
++    if (source.kind === "code" && typeof source.code === "string")
++      return { kind: "code", name: source.name, code: source.code };
++    return null;
++  };
++  registerCommand("copy_ini_settings", (args) => {
++    const source = iniCopySource(args.source);
++    if (!source) throw new Error("Choose what to copy from.");
+     const strings = (value: unknown) =>
+       Array.isArray(value)
+         ? value.filter((s): s is string => typeof s === "string")
+         : [];
+     const copied = handlers.copyIniSettings({
+-      source:
+-        source.kind === "history"
+-          ? {
+-              kind: "history",
+-              name: source.name,
+-              version: String(source.version),
+-            }
+-          : { kind: source.kind, name: source.name },
++      source,
+       sections: strings(args.sections),
+       targets: strings(args.targets),
+       liveCharacter:
+@@ -1618,23 +1616,7 @@ async function registerServiceCommands(): Promise<void> {
+     ),
+   );
+   registerCommand("export_ini_share_code", (args) => {
+-    const source = args.source as {
+-      kind?: unknown;
+-      name?: unknown;
+-      version?: unknown;
+-    } | null;
+-    if (!source || typeof source.name !== "string")
+-      throw new Error("Choose what to share.");
+-    const parsed: IniCopySource | null =
+-      source.kind === "character" || source.kind === "snapshot"
+-        ? { kind: source.kind, name: source.name }
+-        : source.kind === "history" && typeof source.version === "string"
+-          ? {
+-              kind: "history" as const,
+-              name: source.name,
+-              version: source.version,
+-            }
+-          : null;
++    const parsed = iniCopySource(args.source);
+     if (!parsed) throw new Error("Choose what to share.");
+     return handlers.exportIniShareCode({
+       source: parsed,
+diff --git a/apps/launcher/node-src/integration.ts b/apps/launcher/node-src/integration.ts
+index 3306083a4..ea452c4f1 100644
+--- a/apps/launcher/node-src/integration.ts
++++ b/apps/launcher/node-src/integration.ts
+@@ -932,7 +932,9 @@ export function createLauncherServiceHandlers(
+               )?.displayName ?? request.source.name)
+             : request.source.kind === "history"
+               ? `${request.source.name} (earlier version)`
+-              : request.source.name;
++              : request.source.kind === "code"
++                ? `a share code from ${request.source.name}`
++                : request.source.name;
+         for (const entry of result.copied)
+           await saveQuickbarReference(
+             directory,
+diff --git a/apps/launcher/node-src/services/ini-copy.ts b/apps/launcher/node-src/services/ini-copy.ts
+index 90e1c3b02..5c71d13d5 100644
+--- a/apps/launcher/node-src/services/ini-copy.ts
++++ b/apps/launcher/node-src/services/ini-copy.ts
+@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
+ import { copyFile, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+ import path from "node:path";
+ import { readIniHistoryVersion } from "./ini-history.ts";
++import { decodeShareCode } from "./ini-share.ts";
+ import {
+   atomicWrite,
+   extractNamedSection,
+@@ -39,7 +40,9 @@ export type IniCopySource =
+   | { kind: "character"; name: string }
+   | { kind: "snapshot"; name: string }
+   /** An earlier version of a character, kept by the launcher's history. */
+-  | { kind: "history"; name: string; version: string };
++  | { kind: "history"; name: string; version: string }
++  /** A pasted share code; the name is who shared it. */
++  | { kind: "code"; name: string; code: string };
+ 
+ export interface IniCopyResult {
+   backupId: string;
+@@ -152,6 +155,10 @@ export async function readSource(options: {
+   historyDirectory?: string;
+   source: IniCopySource;
+ }): Promise<string> {
++  if (options.source.kind === "code")
++    return [...decodeShareCode(options.source.code).sections.values()].join(
++      "\n",
++    );
+   if (options.source.kind === "history") {
+     if (!options.historyDirectory)
+       throw new Error("Earlier versions are not available here.");
+diff --git a/apps/launcher/src/Login.css b/apps/launcher/src/Login.css
+index 817e9c6f1..92ac49805 100644
+--- a/apps/launcher/src/Login.css
++++ b/apps/launcher/src/Login.css
+@@ -5001,6 +5001,11 @@
+   color: var(--launcher-accent);
+ }
+ 
++.settings-grid-toggle:disabled {
++  cursor: default;
++  opacity: 0.4;
++}
++
+ .settings-grid-toggle:hover .settings-grid-toggle-label {
+   color: rgba(240, 233, 221, 0.95);
+ }
+diff --git a/apps/launcher/src/btui/ingamesettings/skin.tsx b/apps/launcher/src/btui/ingamesettings/skin.tsx
+index bd32aa80f..a937276dd 100644
+--- a/apps/launcher/src/btui/ingamesettings/skin.tsx
++++ b/apps/launcher/src/btui/ingamesettings/skin.tsx
+@@ -183,6 +183,7 @@ function ToggleGrid({ items, isEnabled, onToggled }: SettingsToggleGridProps) {
+         <DAoCCheckbox
+           key={item.id}
+           checked={isEnabled(item)}
++          disabled={item.disabled}
+           onToggled={(next) => onToggled(item, next)}
+         >
+           <BTText as="span" size="text-sm">
+diff --git a/apps/launcher/src/login/settingsSkin.tsx b/apps/launcher/src/login/settingsSkin.tsx
+index 9640b2409..a9baa5a07 100644
+--- a/apps/launcher/src/login/settingsSkin.tsx
++++ b/apps/launcher/src/login/settingsSkin.tsx
+@@ -175,6 +175,7 @@ function ToggleGrid({ items, isEnabled, onToggled }: SettingsToggleGridProps) {
+             className="settings-grid-toggle"
+             role="switch"
+             aria-checked={checked}
++            disabled={item.disabled}
+             onClick={() => onToggled(item, !checked)}
+           >
+             <TogglePill checked={checked} />
+diff --git a/apps/launcher/src/settings/iniCopyPanel.tsx b/apps/launcher/src/settings/iniCopyPanel.tsx
+index 472aadcc9..f532351d9 100644
+--- a/apps/launcher/src/settings/iniCopyPanel.tsx
++++ b/apps/launcher/src/settings/iniCopyPanel.tsx
+@@ -12,6 +12,7 @@ import {
+   SettingsEmptyState,
+   SettingsSectionLabel,
+   SettingsSelect,
++  SettingsSubSectionLabel,
+   SettingsText,
+   SettingsTextInput,
+   SettingsToggleGrid,
+@@ -27,7 +28,8 @@ import {
+  *   on; the launcher shares a change each time the game saves a member.
+  * - History: every save is kept, so a UI the game reset comes back; any part
+  *   of an earlier version can be copied back, or to other characters.
+- * - Share codes: one line of text that gives a friend the same layout.
++ * - Share codes: one line of text that gives a friend the same layout; a
++ *   pasted code is copied from like a character or a preset.
+  */
+ 
+ export interface IniCharacterEntry {
+@@ -51,7 +53,8 @@ export interface PanelSnapshotEntry {
+ export type IniCopySource =
+   | { kind: "character"; name: string }
+   | { kind: "snapshot"; name: string }
+-  | { kind: "history"; name: string; version: string };
++  | { kind: "history"; name: string; version: string }
++  | { kind: "code"; name: string; code: string };
+ 
+ export interface IniCopyBackup {
+   id: string;
+@@ -171,6 +174,10 @@ export function settingChoices(sourceSections: string[]): SettingChoice[] {
+ const DEFAULT_CHOICES = INI_SETTING_GROUPS.filter((g) => g.on).map((g) => g.id);
+ const CHOICES_KEY = "bt.iniCopy.choices";
+ const TARGETS_SHOWN = 45;
++// Copy from's drop-downs: as wide as the column and as tall as a button.
++const BIG_SELECT = "w-full [&>button]:h-9 [&>button]:text-[0.85rem]";
++// Every setting a character can have, so missing ones show greyed out.
++const ALL_GROUP_SECTIONS = INI_SETTING_GROUPS.flatMap((g) => [...g.sections]);
+ const RECENT_COPIES_SHOWN = 5;
+ 
+ function readStoredChoices(): string[] {
+@@ -354,6 +361,14 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     name: string;
+     value: string;
+   } | null>(null);
++  // A pasted share code and what it holds.
++  const [codeText, setCodeText] = useState("");
++  const [codeInfo, setCodeInfo] = useState<{
++    from: string;
++    sections: string[];
++    fingerprints: Record<string, string>;
++  } | null>(null);
++  const [codeError, setCodeError] = useState("");
+   // The saved versions of the character chosen under Copy from.
+   const [versions, setVersions] = useState<IniHistoryVersion[] | null>(null);
+   const [matchLevel, setMatchLevel] = useState(false);
+@@ -388,7 +403,10 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     if (first) setSource({ kind: "character", name: first.name });
+   }, [state, source, liveCharacter]);
+ 
+-  const versionsOf = source && source.kind !== "snapshot" ? source.name : "";
++  const versionsOf =
++    source?.kind === "character" || source?.kind === "history"
++      ? source.name
++      : "";
+   useEffect(() => {
+     setVersions(null);
+     if (!versionsOf) return;
+@@ -410,28 +428,39 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   const sourceSections = useMemo(() => {
+     if (!state || !source) return [];
+     if (source.kind === "history") return sourceVersion?.sections ?? [];
++    if (source.kind === "code") return codeInfo?.sections ?? [];
+     if (source.kind === "character")
+       return (
+         state.characters.find((c) => sameName(c.name, source.name))?.sections ??
+         []
+       );
+     return state.snapshots.find((s) => s.name === source.name)?.sections ?? [];
+-  }, [state, source, sourceVersion]);
++  }, [state, source, sourceVersion, codeInfo]);
+ 
+   const sourceFingerprints = useMemo<Record<string, string>>(() => {
+     if (!state || !source || source.kind === "history") return {};
++    if (source.kind === "code") return codeInfo?.fingerprints ?? {};
+     if (source.kind === "character")
+       return (
+         state.characters.find((c) => sameName(c.name, source.name))
+           ?.fingerprints ?? {}
+       );
+     return state.snapshotFingerprints[source.name] ?? {};
+-  }, [state, source]);
++  }, [state, source, codeInfo]);
+ 
+   const available = useMemo(
+     () => settingChoices(sourceSections),
+     [sourceSections],
+   );
++  const allChoices = useMemo(
++    () => settingChoices([...ALL_GROUP_SECTIONS, ...sourceSections]),
++    [sourceSections],
++  );
++  const kind: IniCopySource["kind"] =
++    source?.kind === "history"
++      ? "character"
++      : (source?.kind ??
++        (state && state.characters.length === 0 ? "code" : "character"));
+   const chosenSections = available
+     .filter((choice) => choices.includes(choice.id))
+     .flatMap((choice) => choice.sections);
+@@ -445,7 +474,9 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+       ? source.name
+       : source.kind === "history"
+         ? `${source.name}'s settings from ${sourceVersion ? dateTime(sourceVersion.savedAtMs) : "earlier"}`
+-        : `the preset "${state?.snapshots.find((s) => s.name === source.name)?.displayName ?? "preset"}"`;
++        : source.kind === "code"
++          ? `the share code from ${source.name}`
++          : `the preset "${state?.snapshots.find((s) => s.name === source.name)?.displayName ?? "preset"}"`;
+ 
+   const groupOf = (name: string) =>
+     state?.groups.find((g) => g.members.some((m) => sameName(m, name)));
+@@ -495,22 +526,27 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   };
+ 
+   // "All" picks every character: copying or syncing to all of them asks first.
+-  const confirmAll = async (sync: boolean) => {
++  const confirmAll = async () => {
+     if (!pickedAll || chosenTargets.length < 2) return true;
+     const what = listNames(sectionLabels(chosenSections)).toLowerCase();
+-    const message = sync
+-      ? `Share ${what} between ${sourceLabel} and all ${chosenTargets.length} chosen characters? Their current settings are saved first and can be restored.`
+-      : `Copy ${what} from ${sourceLabel} to all ${chosenTargets.length} chosen characters? Their current settings are saved first and can be restored.`;
+     return askFirst(
+-      sync
+-        ? `Keep ${chosenTargets.length + 1} characters in sync?`
+-        : `Copy to ${chosenTargets.length} characters?`,
+-      message,
++      `Copy to ${chosenTargets.length} characters?`,
++      `Copy ${what} from ${sourceLabel} to all ${chosenTargets.length} chosen characters? Their current settings are saved first and can be restored.`,
++    );
++  };
++
++  // Always asked: a group keeps changing every member's settings from now on.
++  const confirmSync = () => {
++    const members = [sourceLabel, ...chosenTargets];
++    const what = listNames(sectionLabels(chosenSections)).toLowerCase();
++    return askFirst(
++      `Keep ${members.length} characters in sync?`,
++      `${listNames(members)} get ${sourceLabel}'s ${what} now. From then on, changes applied to any character of this group will be reflected to the whole group, each time one logs out. Their current settings are saved first. Stop it any time under Kept in sync.`,
+     );
+   };
+ 
+   const copy = async () => {
+-    if (!(await confirmAll(false))) return;
++    if (!(await confirmAll())) return;
+     await run(async () => {
+       if (!source) return;
+       const result = await invoke<IniCopyResult>("copy_ini_settings", {
+@@ -530,7 +566,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   };
+ 
+   const keepInSync = async () => {
+-    if (!(await confirmAll(true))) return;
++    if (!(await confirmSync())) return;
+     await run(async () => {
+       if (source?.kind !== "character") return;
+       const { group, copy } = await invoke<{
+@@ -546,7 +582,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+       setLines([
+         {
+           tone: "success",
+-          text: `${listNames(group.members)} now share ${listNames(sectionLabels(group.sections)).toLowerCase()}. Change them on any of these characters and log out: the others get the same.`,
++          text: `${listNames(group.members)} now share ${listNames(sectionLabels(group.sections)).toLowerCase()}. Changes applied to any character of this group will be reflected to the whole group.`,
+         },
+         ...describeCopyResult(copy, source.name).filter(
+           (line) => line.tone !== "success",
+@@ -574,7 +610,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+       setLines([
+         {
+           tone: "success",
+-          text: `${copied ? "Share code copied" : "Share code ready below; select it and copy"}: ${listNames(sectionLabels(sections)).toLowerCase()} from ${sourceLabel}. Anyone can paste it under Share codes to get the same.`,
++          text: `${copied ? "Share code copied" : "Share code ready below; select it and copy"}: ${listNames(sectionLabels(sections)).toLowerCase()} from ${sourceLabel}. Anyone can paste it under Copy from, as a share code, to get the same.`,
+         },
+       ]);
+     });
+@@ -612,6 +648,20 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+ 
+   const savePreset = () =>
+     run(async () => {
++      if (source?.kind === "code") {
++        const entry = await invoke<PanelSnapshotEntry>(
++          "import_ini_share_code",
++          { code: source.code, displayName: "" },
++        );
++        setLines([
++          {
++            tone: "success",
++            text: `Saved the share code from ${source.name} as the preset "${entry.displayName}".`,
++          },
++        ]);
++        await refresh();
++        return;
++      }
+       if (source?.kind !== "character") return;
+       const entry = await invoke<PanelSnapshotEntry>(
+         "snapshot_character_panels",
+@@ -668,7 +718,29 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     ...(state.snapshots.length > 0
+       ? [{ value: "snapshot", label: "Preset" }]
+       : []),
++    { value: "code", label: "Share code" },
+   ];
++  // What a pasted code holds: the settings it lacks cannot be chosen, the
++  // others start chosen.
++  const readCode = async (text: string) => {
++    setCodeText(text);
++    setCodeError("");
++    setCodeInfo(null);
++    setSource({ kind: "code", name: "", code: "" });
++    if (!text.trim()) return;
++    try {
++      const info = await invoke<{
++        from: string;
++        sections: string[];
++        fingerprints: Record<string, string>;
++      }>("preview_ini_share_code", { code: text });
++      setCodeInfo(info);
++      setSource({ kind: "code", name: info.from || "someone", code: text });
++      setChoices(settingChoices(info.sections).map((choice) => choice.id));
++    } catch (error) {
++      setCodeError(errorText(error));
++    }
++  };
+   const characterOptions = state.characters.map((c) => ({
+     value: c.name,
+     label:
+@@ -700,13 +772,14 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+   ];
+   const chooseKind = (kind: string) => {
+     const name = defaultCharacter();
+-    if (kind === "snapshot" && state.snapshots[0])
++    if (kind === "code") void readCode(codeText);
++    else if (kind === "snapshot" && state.snapshots[0])
+       setSource({ kind: "snapshot", name: state.snapshots[0].name });
+     else if (kind === "character" && name)
+       setSource({ kind: "character", name });
+   };
+   const chooseName = (name: string) => {
+-    if (!source) return;
++    if (!source || source.kind === "code") return;
+     setSource(
+       source.kind === "snapshot"
+         ? { kind: "snapshot", name }
+@@ -714,7 +787,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+     );
+   };
+   const chooseVersion = (version: string) => {
+-    if (!source || source.kind === "snapshot") return;
++    if (source?.kind !== "character" && source?.kind !== "history") return;
+     setSource(
+       version
+         ? { kind: "history", name: source.name, version }
+@@ -743,196 +816,96 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         settings as one of your characters.
+       </SettingsText>
+ 
+-      {state.characters.length === 0 && state.snapshots.length === 0 ? (
+-        <SettingsEmptyState>
+-          No character settings yet. Log a character in and out once, then come
+-          back here, or paste a share code below.
+-        </SettingsEmptyState>
+-      ) : (
+-        <>
+-          <SettingRow
+-            title="Copy from"
+-            control={
+-              <div className="flex flex-wrap justify-end gap-2">
+-                <SettingsSelect
+-                  className="w-40"
+-                  ariaLabel="Copy from a character or a preset"
+-                  value={source?.kind === "snapshot" ? "snapshot" : "character"}
+-                  options={kindOptions}
+-                  onChange={chooseKind}
+-                />
+-                <SettingsSelect
+-                  className="w-56"
+-                  ariaLabel="Copy settings from"
+-                  value={source?.name ?? ""}
+-                  options={nameOptions}
+-                  onChange={chooseName}
+-                />
+-                {source && source.kind !== "snapshot" && (
+-                  <SettingsSelect
+-                    className="w-64"
+-                    listWidth={460}
+-                    ariaLabel="Saved version to copy from"
+-                    value={source.kind === "history" ? source.version : ""}
+-                    options={versionOptions}
+-                    onChange={chooseVersion}
+-                  />
+-                )}
+-              </div>
+-            }
++      <SettingsSubSectionLabel title="Copy from" />
++      <div className="flex max-w-md flex-col gap-2 px-1 py-1">
++        <SettingsSelect
++          className={BIG_SELECT}
++          ariaLabel="Copy from a character, a preset or a share code"
++          value={kind}
++          options={kindOptions}
++          onChange={chooseKind}
++        />
++        {kind === "code" ? (
++          <SettingsTextInput
++            ariaLabel="Share code"
++            placeholder="Paste a share code (BTUI1…)"
++            value={codeText}
++            onChange={(text) => void readCode(text)}
+           />
++        ) : (
++          <SettingsSelect
++            className={BIG_SELECT}
++            ariaLabel="Copy settings from"
++            value={source?.name ?? ""}
++            options={nameOptions}
++            onChange={chooseName}
++          />
++        )}
++        {(source?.kind === "character" || source?.kind === "history") && (
++          <SettingsSelect
++            className={BIG_SELECT}
++            listWidth={460}
++            ariaLabel="Saved version to copy from"
++            value={source.kind === "history" ? source.version : ""}
++            options={versionOptions}
++            onChange={chooseVersion}
++          />
++        )}
++      </div>
++      {codeError && <SettingsText tone="danger">{codeError}</SettingsText>}
++      {codeInfo && (
++        <SettingsText tone="muted">
++          {codeInfo.from ? `Shared by ${codeInfo.from}. ` : ""}Settings the code
++          does not hold are greyed out.
++        </SettingsText>
++      )}
+ 
+-          {available.length > 0 ? (
+-            <SettingsToggleGrid
+-              items={available}
+-              isEnabled={(item) => choices.includes(item.id)}
+-              onToggled={(item, next) => toggleChoice(item.id, next)}
+-            />
+-          ) : (
+-            <SettingsEmptyState>
+-              {sourceLabel} has no settings to copy yet.
+-            </SettingsEmptyState>
+-          )}
+-          {copiesQuickbars && (
+-            <>
+-              <SettingHighlightToggle
+-                title={MATCH_LABEL}
+-                description="Skills not learned yet use the best version known, upgraded on level up."
+-                checked={matchLevel}
+-                onChange={setMatchLevel}
+-              />
+-            </>
+-          )}
+-
+-          <SettingRow
+-            title="Copy to"
+-            description={
+-              chosenTargets.length > 0
+-                ? `${chosenTargets.length} chosen`
+-                : "Choose one or more characters. Marked “same” already match."
+-            }
+-            control={
+-              <SettingsButton
+-                disabled={busy || shown.length === 0}
+-                onClick={() => {
+-                  if (allChosen) {
+-                    const rest = targets.filter(
+-                      (t) => !matching.some((c) => sameName(c.name, t)),
+-                    );
+-                    setTargets(rest);
+-                    if (rest.length === 0) setPickedAll(false);
+-                    return;
+-                  }
+-                  setPickedAll(true);
+-                  setTargets((current) => [
+-                    ...current,
+-                    ...matching
+-                      .map((c) => c.name)
+-                      .filter((n) => !current.some((t) => sameName(t, n))),
+-                  ]);
+-                }}
+-              >
+-                {`${allChosen ? "Deselect all" : "Select all"}${needle ? " matching" : ""}`}
+-              </SettingsButton>
+-            }
++      <SettingsSubSectionLabel title="Settings" />
++      {source && (kind !== "code" || codeInfo) ? (
++        available.length > 0 ? (
++          <SettingsToggleGrid
++            items={allChoices.map((choice) => ({
++              ...choice,
++              disabled: !available.some((a) => a.id === choice.id),
++            }))}
++            isEnabled={(item) => !item.disabled && choices.includes(item.id)}
++            onToggled={(item, next) => toggleChoice(item.id, next)}
+           />
+-          {targetPool.length > 12 && (
+-            <SettingsTextInput
+-              ariaLabel="Find a character"
+-              placeholder="Find a character"
+-              value={filter}
+-              onChange={setFilter}
+-            />
+-          )}
+-          {targetPool.length === 0 ? (
+-            <SettingsEmptyState>
+-              No other characters to copy to.
+-            </SettingsEmptyState>
+-          ) : shown.length === 0 ? (
+-            <SettingsEmptyState>
+-              No character matches "{filter.trim()}".
+-            </SettingsEmptyState>
+-          ) : (
+-            <SettingsToggleGrid
+-              items={shown.map((c) => {
+-                const tags = [
+-                  state.liveCharacter && sameName(c.name, state.liveCharacter)
+-                    ? "logged in"
+-                    : null,
+-                  alreadySame(
+-                    c.fingerprints,
+-                    sourceFingerprints,
+-                    chosenSections,
+-                  )
+-                    ? "same"
+-                    : null,
+-                  matchOf(c.name) ? "matched to level" : null,
+-                ].filter(Boolean);
+-                return {
+-                  id: c.name,
+-                  label:
+-                    tags.length > 0 ? `${c.name} · ${tags.join(", ")}` : c.name,
+-                };
+-              })}
+-              isEnabled={(item) =>
+-                chosenTargets.some((t) => sameName(t, item.id))
+-              }
+-              onToggled={(item, next) => toggleTarget(item.id, next)}
+-            />
+-          )}
+-          {matching.length > shown.length && (
+-            <SettingsText tone="muted">
+-              Showing the {shown.length} most recently played of{" "}
+-              {matching.length}. Type a name to find others.
+-            </SettingsText>
+-          )}
+-
+-          {replacedMatches.map((name) => (
+-            <SettingsText key={name} tone="muted">
+-              Copying quickbars to {name} replaces its match to level.
+-            </SettingsText>
+-          ))}
+-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+-            <SettingsButton disabled={!canCopy} onClick={() => void copy()}>
+-              {busy ? "Working…" : "Confirm copy"}
+-            </SettingsButton>
+-            <SettingsButton
+-              disabled={!canSync}
+-              onClick={() => void keepInSync()}
+-            >
+-              Keep in sync
+-            </SettingsButton>
+-            <SettingsButton
+-              disabled={!ready}
+-              onClick={() => void makeShareCode()}
+-            >
+-              Share code
+-            </SettingsButton>
+-            {source?.kind === "character" && (
+-              <SettingsButton
+-                disabled={!ready}
+-                onClick={() => void savePreset()}
+-              >
+-                Save as preset
+-              </SettingsButton>
+-            )}
+-            {lastCopy && (
+-              <SettingsButton
+-                disabled={busy}
+-                onClick={() => void undo(lastCopy)}
+-              >
+-                Undo last copy
+-              </SettingsButton>
+-            )}
+-          </div>
+-          <SettingsText tone="muted">
+-            Every character's settings are saved before they change. Log out
+-            characters on any other game window first, or they write their old
+-            settings back when they log out.
+-          </SettingsText>
+-        </>
++        ) : (
++          <SettingsEmptyState>
++            {sourceLabel} has no settings to copy yet.
++          </SettingsEmptyState>
++        )
++      ) : (
++        <SettingsEmptyState>
++          {kind === "code"
++            ? "Paste a share code above to see what it holds."
++            : "No character settings yet. Log a character in and out once, then come back here."}
++        </SettingsEmptyState>
+       )}
+-      <Lines lines={lines} />
++      {copiesQuickbars && (
++        <SettingHighlightToggle
++          title={MATCH_LABEL}
++          description="Skills not present on the target character will use the best matching version available, and will keep updating bars as new skill versions are learned."
++          checked={matchLevel}
++          onChange={setMatchLevel}
++        />
++      )}
++
++      <SettingsSubSectionLabel
++        title="Save these settings"
++        description="Instead of copying them to characters now: keep them as a preset, or give them to someone as a code."
++      />
++      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
++        {(source?.kind === "character" || source?.kind === "code") && (
++          <SettingsButton disabled={!ready} onClick={() => void savePreset()}>
++            Save as preset
++          </SettingsButton>
++        )}
++        <SettingsButton disabled={!ready} onClick={() => void makeShareCode()}>
++          Share as code
++        </SettingsButton>
++      </div>
+       {shareCode && (
+         <SettingsTextInput
+           ariaLabel="Share code"
+@@ -941,6 +914,105 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         />
+       )}
+ 
++      <SettingsSubSectionLabel
++        title="Or copy them to characters"
++        description="Every character's settings are saved before they change. Log out characters on any other game window first, or they write their old settings back when they log out."
++      />
++      <SettingRow
++        title="Copy to"
++        description={
++          chosenTargets.length > 0
++            ? `${chosenTargets.length} chosen`
++            : "Choose one or more characters. “same”: already has these settings."
++        }
++        control={
++          <SettingsButton
++            disabled={busy || shown.length === 0}
++            onClick={() => {
++              if (allChosen) {
++                const rest = targets.filter(
++                  (t) => !matching.some((c) => sameName(c.name, t)),
++                );
++                setTargets(rest);
++                if (rest.length === 0) setPickedAll(false);
++                return;
++              }
++              setPickedAll(true);
++              setTargets((current) => [
++                ...current,
++                ...matching
++                  .map((c) => c.name)
++                  .filter((n) => !current.some((t) => sameName(t, n))),
++              ]);
++            }}
++          >
++            {`${allChosen ? "Deselect all" : "Select all"}${needle ? " matching" : ""}`}
++          </SettingsButton>
++        }
++      />
++      {targetPool.length > 12 && (
++        <SettingsTextInput
++          ariaLabel="Find a character"
++          placeholder="Find a character"
++          value={filter}
++          onChange={setFilter}
++        />
++      )}
++      {targetPool.length === 0 ? (
++        <SettingsEmptyState>No other characters to copy to.</SettingsEmptyState>
++      ) : shown.length === 0 ? (
++        <SettingsEmptyState>
++          No character matches "{filter.trim()}".
++        </SettingsEmptyState>
++      ) : (
++        <SettingsToggleGrid
++          items={shown.map((c) => {
++            const tags = [
++              state.liveCharacter && sameName(c.name, state.liveCharacter)
++                ? "logged in"
++                : null,
++              alreadySame(c.fingerprints, sourceFingerprints, chosenSections)
++                ? "same"
++                : null,
++              matchOf(c.name) ? "matched to level" : null,
++            ].filter(Boolean);
++            return {
++              id: c.name,
++              label:
++                tags.length > 0 ? `${c.name} · ${tags.join(", ")}` : c.name,
++            };
++          })}
++          isEnabled={(item) => chosenTargets.some((t) => sameName(t, item.id))}
++          onToggled={(item, next) => toggleTarget(item.id, next)}
++        />
++      )}
++      {matching.length > shown.length && (
++        <SettingsText tone="muted">
++          Showing the {shown.length} most recently played of {matching.length}.
++          Type a name to find others.
++        </SettingsText>
++      )}
++
++      {replacedMatches.map((name) => (
++        <SettingsText key={name} tone="muted">
++          Copying quickbars to {name} replaces its match to level.
++        </SettingsText>
++      ))}
++      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
++        <SettingsButton disabled={!canCopy} onClick={() => void copy()}>
++          {busy ? "Working…" : "Confirm copy"}
++        </SettingsButton>
++        <SettingsButton disabled={!canSync} onClick={() => void keepInSync()}>
++          Keep in sync
++        </SettingsButton>
++        {lastCopy && (
++          <SettingsButton disabled={busy} onClick={() => void undo(lastCopy)}>
++            Undo last copy
++          </SettingsButton>
++        )}
++      </div>
++      <Lines lines={lines} />
++
+       <QuickbarMatches
+         matched={matched}
+         liveCharacter={state.liveCharacter}
+@@ -958,14 +1030,6 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+         refresh={refresh}
+       />
+ 
+-      <ShareCodeImport
+-        busy={busy}
+-        run={run}
+-        setLines={setLines}
+-        refresh={refresh}
+-        onImported={(name) => setSource({ kind: "snapshot", name })}
+-      />
+-
+       {state.backups.length > 0 && (
+         <>
+           <SettingsSectionLabel>Recent copies</SettingsSectionLabel>
+@@ -1109,6 +1173,7 @@ export function IniCopySettings({ liveCharacter }: { liveCharacter: string }) {
+ function describeSource(source: IniCopySource, state: IniCopyState): string {
+   if (source.kind === "character") return source.name;
+   if (source.kind === "history") return `${source.name} (earlier version)`;
++  if (source.kind === "code") return `a share code from ${source.name}`;
+   return (
+     state.snapshots.find((s) => s.name === source.name)?.displayName ??
+     "a preset"
+@@ -1300,85 +1365,3 @@ function SharedGroups({
+     </>
+   );
+ }
+-
+-function ShareCodeImport({
+-  busy,
+-  run,
+-  setLines,
+-  refresh,
+-  onImported,
+-}: SectionProps & { onImported: (snapshotName: string) => void }) {
+-  const [code, setCode] = useState("");
+-  const [preview, setPreview] = useState<
+-    { from: string; sections: string[] } | { error: string } | null
+-  >(null);
+-
+-  useEffect(() => {
+-    const value = code.trim();
+-    if (!value) {
+-      setPreview(null);
+-      return;
+-    }
+-    let cancelled = false;
+-    const timer = setTimeout(() => {
+-      invoke<{ from: string; sections: string[] }>("preview_ini_share_code", {
+-        code: value,
+-      }).then(
+-        (result) => !cancelled && setPreview(result),
+-        (error: unknown) =>
+-          !cancelled && setPreview({ error: errorText(error) }),
+-      );
+-    }, 250);
+-    return () => {
+-      cancelled = true;
+-      clearTimeout(timer);
+-    };
+-  }, [code]);
+-
+-  const add = () =>
+-    run(async () => {
+-      const entry = await invoke<PanelSnapshotEntry>("import_ini_share_code", {
+-        code: code.trim(),
+-        displayName: "",
+-      });
+-      setCode("");
+-      setLines([
+-        {
+-          tone: "success",
+-          text: `Added "${entry.displayName}" as a preset and chose it under Copy from. Pick the characters to give it to and press Copy.`,
+-        },
+-      ]);
+-      await refresh();
+-      onImported(entry.name);
+-    });
+-
+-  return (
+-    <>
+-      <SettingsSectionLabel>Share codes</SettingsSectionLabel>
+-      <SettingsText tone="muted">
+-        Got a code from a friend? Paste it here to add their settings as a
+-        preset. To make one, choose what to share above and press Share code.
+-      </SettingsText>
+-      <SettingsTextInput
+-        ariaLabel="Paste a share code"
+-        placeholder="BTUI1…"
+-        value={code}
+-        onChange={setCode}
+-      />
+-      {preview && "error" in preview && (
+-        <SettingsText tone="danger">{preview.error}</SettingsText>
+-      )}
+-      {preview && "sections" in preview && (
+-        <SettingsListItem
+-          title={preview.from ? `From ${preview.from}` : "Shared settings"}
+-          description={listNames(sectionLabels(preview.sections))}
+-          control={
+-            <SettingsButton disabled={busy} onClick={() => void add()}>
+-              Add as preset
+-            </SettingsButton>
+-          }
+-        />
+-      )}
+-    </>
+-  );
+-}
+diff --git a/apps/launcher/src/settings/skin.tsx b/apps/launcher/src/settings/skin.tsx
+index b87ae065f..09170605a 100644
+--- a/apps/launcher/src/settings/skin.tsx
++++ b/apps/launcher/src/settings/skin.tsx
+@@ -68,6 +68,8 @@ export interface SettingSliderProps {
+ export interface SettingsToggleGridItem {
+   id: string;
+   label: string;
++  /** Shown greyed out and cannot be changed. */
++  disabled?: boolean;
+ }
+ 
+ export interface SettingsToggleGridProps<
+-- 
+2.54.0
+
