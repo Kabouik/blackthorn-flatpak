@@ -220,11 +220,17 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder appstream
           sudo flatpak remote-add --system --if-not-exists flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
+          # The versions upstream's manifest asks for.
+          manifest=upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.yml
+          runtime=$(sed -n "s/^runtime-version: *'\{0,1\}\([^']*\)'\{0,1\}$/\1/p" $manifest)
+          node=$(sed -n 's/^ *- org\.freedesktop\.Sdk\.Extension\.\(node[0-9]*\)$/\1/p' $manifest)
+          echo "runtime $runtime, $node"
+          test -n "$runtime" && test -n "$node"
           sudo flatpak install --system -y --noninteractive \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08 \
-            org.freedesktop.Sdk.Extension.node20//24.08 \
-            org.electronjs.Electron2.BaseApp//24.08
+            org.freedesktop.Platform//$runtime \
+            org.freedesktop.Sdk//$runtime \
+            org.freedesktop.Sdk.Extension.$node//$runtime \
+            org.electronjs.Electron2.BaseApp//$runtime
 
       # xvfb for the flatpak-builder action, ostree for the inspection below;
       # the x86_64 image has them, the arm64 image may not.
