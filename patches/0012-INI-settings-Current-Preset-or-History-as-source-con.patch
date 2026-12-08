@@ -1,4 +1,4 @@
-From 5789580d543afd2e609898d0ec979684adb59623 Mon Sep 17 00:00:00 2001
+From b4a6eab446c6c1272ff11e6c21e263c26cfcd1da Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 23:51:24 +0100
 Subject: [PATCH 12/18] INI settings: Current, Preset or History as source;

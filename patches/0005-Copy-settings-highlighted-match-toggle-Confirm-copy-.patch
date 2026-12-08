@@ -1,4 +1,4 @@
-From b4b40dc43f745289380f794144cc2a99ff8650d9 Mon Sep 17 00:00:00 2001
+From 2bef65b5a09ad395e6f3e906e1b4adbb2a919139 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 19:25:28 +0100
 Subject: [PATCH 05/18] Copy settings: highlighted match toggle, Confirm copy,

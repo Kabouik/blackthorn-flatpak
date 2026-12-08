@@ -1,4 +1,4 @@
-From 06c6d04af7fc3d925340abfa07c8571464bac35e Mon Sep 17 00:00:00 2001
+From de4b713a993ec17130b41639f119d5fb509e8b09 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 23:30:48 +0100
 Subject: [PATCH 06/18] INI settings: copy from a character, an earlier version

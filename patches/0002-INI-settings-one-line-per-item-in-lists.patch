@@ -1,4 +1,4 @@
-From 6d3b0b595659718e9d38c156d0b7ddaf5213e1e3 Mon Sep 17 00:00:00 2001
+From d8ff355c701c313209b4ef90733b067154a81efb Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 13:39:32 +0100
 Subject: [PATCH 02/18] INI settings: one line per item in lists

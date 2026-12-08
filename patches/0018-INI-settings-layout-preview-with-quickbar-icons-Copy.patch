@@ -1,4 +1,4 @@
-From 45c2193af7099abb305a2f5968500d5abeac3cf8 Mon Sep 17 00:00:00 2001
+From 80fb541d01022a26ca61660e8ed5a61eafb8364f Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 02:29:14 +0100
 Subject: [PATCH 18/18] INI settings: layout preview with quickbar icons; Copy
@@ -117,7 +117,7 @@ index 000000000..14998076c
 +});
 diff --git a/apps/launcher/node-src/services/ini-layout.ts b/apps/launcher/node-src/services/ini-layout.ts
 new file mode 100644
-index 000000000..03f5189e0
+index 000000000..fb8982dfb
 --- /dev/null
 +++ b/apps/launcher/node-src/services/ini-layout.ts
 @@ -0,0 +1,155 @@
@@ -211,7 +211,7 @@ index 000000000..03f5189e0
 +    if (!value) continue;
 +    const [x, y] = numbers(value);
 +    if (Number.isFinite(x) && Number.isFinite(y))
-+      windows.push({ name: size.name, x, y, ...size });
++      windows.push({ x, y, ...size });
 +  }
 +
 +  // Tabs of one chat window share its rectangle: ChatWindowN=Tab,x,y,w,h,…

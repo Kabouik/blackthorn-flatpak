@@ -1,4 +1,4 @@
-From f4577f5ac94654e8f41c7b8980de0a0427d34f77 Mon Sep 17 00:00:00 2001
+From bf98d65282c911810f23cb759c51d781ac3e9d50 Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 00:04:59 +0100
 Subject: [PATCH 14/18] INI settings: name the source when asking to stop a
