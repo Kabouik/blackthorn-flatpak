@@ -1,7 +1,7 @@
-From 02717c3afbdd1e77370ae6b5439446a3d017e1d4 Mon Sep 17 00:00:00 2001
+From 47643a08b2bc949bf11ab06497d5d1d900ab5f0a Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 02:11:05 +0100
-Subject: [PATCH 01/17] Quickbars: match imported quickbars to character level
+Subject: [PATCH 01/18] Quickbars: match imported quickbars to character level
  only when asked
 
 ---

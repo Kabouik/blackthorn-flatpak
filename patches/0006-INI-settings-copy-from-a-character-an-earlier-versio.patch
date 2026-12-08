@@ -1,7 +1,7 @@
-From 456bbd5d8bc5a9e6d867a1d48beff67fc62b1737 Mon Sep 17 00:00:00 2001
+From 06c6d04af7fc3d925340abfa07c8571464bac35e Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Mon, 7 Dec 2026 23:30:48 +0100
-Subject: [PATCH 06/17] INI settings: copy from a character, an earlier version
+Subject: [PATCH 06/18] INI settings: copy from a character, an earlier version
  or a preset; Select all; rename presets; match toggle for the logged-in
  character
 

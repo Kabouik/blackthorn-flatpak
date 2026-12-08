@@ -1,7 +1,7 @@
-From b416489c81ac0033d58e6692b4fc3caf98de1098 Mon Sep 17 00:00:00 2001
+From defc2f17bcd9fca45136eede013f254b26cc2f9b Mon Sep 17 00:00:00 2001
 From: Mathieu <mlaparie@disr.it>
 Date: Tue, 8 Dec 2026 00:03:18 +0100
-Subject: [PATCH 13/17] INI settings: Earlier versions collapsed, Apply to the
+Subject: [PATCH 13/18] INI settings: Earlier versions collapsed, Apply to the
  logged-in character for another's versions; no History source
 
 ---
