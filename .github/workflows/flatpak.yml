@@ -51,6 +51,13 @@ on:
 permissions:
   contents: write
 
+# Test build of daoc-blackthorn/blackthorn PR #1815 (INI settings: preset
+# details, preview zoom, placeholder macros, safer sync groups). Off main, the
+# workflow builds this commit under its own app id, next to the published app.
+env:
+  TEST_PR: '1815'
+  TEST_REF: 28ec23cf40500b46869e8475a3bbb5719334bd75
+
 concurrency:
   group: ${{ github.event_name == 'schedule' && 'build-flatpak-schedule' || github.run_id }}
   cancel-in-progress: true
@@ -72,6 +79,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Test build of PR #${TEST_PR} at ${TEST_REF}"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "next_tag_time=" >> "$GITHUB_OUTPUT"
+            echo "upstream_tag=${TEST_REF}" >> "$GITHUB_OUTPUT"
+            echo "our_tag=pr-${TEST_PR}-${TEST_REF:0:9}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           if [ -n "${{ inputs.tag }}" ]; then
             UPSTREAM_TAG="${{ inputs.tag }}"
@@ -158,8 +174,11 @@ jobs:
     env:
       UPSTREAM_TAG: ${{ needs.release.outputs.upstream_tag }}
       OUR_TAG: ${{ needs.release.outputs.our_tag }}
-      BUNDLE: Blackthorn-Launcher-${{ needs.release.outputs.our_tag }}-linux-${{ matrix.label }}.flatpak
+      BUNDLE: Blackthorn-Launcher-${{ needs.release.outputs.our_tag }}-linux-${{ matrix.label }}${{ github.ref != 'refs/heads/main' && '-PRTest' || '' }}.flatpak
       OFFICIAL_REPO_URL: https://patch.blackthorn-daoc.com/flatpak/repo/
+      # Builds from other branches are test builds: their own app id and menu
+      # entry, so they install next to the published app instead of over it.
+      APP_ID: ${{ github.ref == 'refs/heads/main' && 'com.blackthorn.daoc.Launcher' || 'com.blackthorn.daoc.Launcher.PRTest' }}
     steps:
       - name: Check out packaging repo
         uses: actions/checkout@v4
@@ -184,6 +203,10 @@ jobs:
           TAG="$UPSTREAM_TAG"
           VERSION="${TAG#launcher-}"
           VERSION="${VERSION#v}"
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            BASE=$(python3 -c 'import json;print(json.load(open("upstream/apps/launcher/package.json"))["version"])')
+            VERSION="${BASE}~pr${TEST_PR}"
+          fi
           DATE="$(date -u +%F)"
           sed -i "s|<release version=\"[^\"]*\" date=\"[^\"]*\"/>|<release version=\"${VERSION}\" date=\"${DATE}\"/>|" \
             upstream/apps/launcher/flatpak/com.blackthorn.daoc.Launcher.metainfo.xml
@@ -191,6 +214,20 @@ jobs:
           printf 'Blackthorn Launcher %s\nFlatpak release %s (commit %s)\n' \
             "$VERSION" "$OUR_TAG" "$(git rev-parse --short HEAD)" \
             > upstream/apps/launcher/flatpak/version
+
+      - name: Test build identity
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cd upstream/apps/launcher/flatpak
+          ID=com.blackthorn.daoc.Launcher
+          # The files keep their names; the app id, installed names and menu
+          # entry change.
+          sed -i "s|^app-id: $ID\$|app-id: $APP_ID|; s|\(/app/share/[^ ]*/\)$ID\.|\1$APP_ID.|" $ID.yml
+          sed -i "s|^Icon=$ID\$|Icon=$APP_ID|; s|^Name=.*|Name=Blackthorn Launcher (PR test)|" $ID.desktop
+          sed -i "s|<id>$ID</id>|<id>$APP_ID</id>|; s|>$ID.desktop<|>$APP_ID.desktop<|; s|<name>[^<]*</name>|<name>Blackthorn Launcher (PR test)</name>|" $ID.metainfo.xml
+          grep -n "app-id\|/app/share/.*$APP_ID" $ID.yml
+          grep -c "$APP_ID" $ID.yml | grep -qx 4
+          cat $ID.desktop
 
       # generated-sources.json is architecture-neutral: flatpak-node-generator
       # tags the Electron zips with only-arches and lists every npm tarball of
@@ -257,7 +294,7 @@ jobs:
       - name: Inspect the aarch64 build
         if: matrix.arch == 'aarch64'
         run: |
-          REF=app/com.blackthorn.daoc.Launcher/aarch64/master
+          REF=app/$APP_ID/aarch64/master
           df -h /
           echo "== Hangover"; ostree --repo=repo ls "$REF" /files/wine/bin
           ostree --repo=repo ls "$REF" /files/wine/lib/wine/aarch64-windows | grep -E 'wowbox64|wow64fex|arm64ecfex'
@@ -270,11 +307,12 @@ jobs:
 
       # Installing the bundle adds the official repository as its origin, so
       # flatpak update keeps it current from there.
+      # A test build has no repository to update from.
       - name: Bundle with the official repository as origin
         run: |
           flatpak build-bundle --arch=${{ matrix.arch }} \
-            --repo-url="$OFFICIAL_REPO_URL" \
-            repo "$BUNDLE" com.blackthorn.daoc.Launcher
+            $([ "$APP_ID" = com.blackthorn.daoc.Launcher ] && echo --repo-url="$OFFICIAL_REPO_URL") \
+            repo "$BUNDLE" "$APP_ID"
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
