@@ -56,7 +56,7 @@ permissions:
 # workflow builds this commit under its own app id, next to the published app.
 env:
   TEST_PR: '1848'
-  TEST_REF: 866b25e9e41de49451e65e21ba3a4aa47ca7dd08
+  TEST_REF: 5c6fff6db019571c9227b1bbf84ee75cc054293b
 
 concurrency:
   group: ${{ github.event_name == 'schedule' && 'build-flatpak-schedule' || github.run_id }}
